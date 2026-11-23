@@ -15,12 +15,12 @@ One site. Remote access is through the Tailscale mesh VPN.
 │  └─────────────────────────────┘    │
 │                                     │
 │  ┌─────────────────────────────┐    │
-│  │   Standalone CM4            │    │
+│  │   Standalone Raspberry Pi 5 │    │
 │  │   hostname: home            │    │
 │  │                             │    │
 │  │   - Homebridge              │    │
-│  │   - Scrypted :10443         │    │
-│  │     (RTSP -> HomeKit + HSV) │    │
+│  │   - Home Assistant :8123    │    │
+│  │   - Scrypted (paused)       │    │
 │  │   - Tailscale               │    │
 │  └─────────────────────────────┘    │
 │                                     │

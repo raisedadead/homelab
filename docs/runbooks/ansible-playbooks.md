@@ -18,9 +18,10 @@ ansible/
 │   ├── arpigesh/           # Primary site
 │   │   ├── hosts.yml
 │   │   ├── group_vars/
-│   │   │   ├── all.yml
-│   │   │   └── vault.yml   # Encrypted secrets
+│   │   │   └── all/
+│   │   │       └── main.yml  # Site-wide vars
 │   │   └── host_vars/
+│   │       └── home.yml    # Host vars; reads the Tailscale key from 1Password
 ├── roles/
 │   ├── base/               # System setup
 │   │   ├── user/
@@ -43,8 +44,6 @@ ansible/
 │       ├── update.yml
 │       ├── reboot.yml
 │       └── check.yml
-└── group_vars/
-    └── all.yml             # Global defaults
 ```
 
 ## Playbooks
@@ -75,7 +74,7 @@ make check
 # Bootstrap new host
 make bootstrap HOST=home
 
-# Deploy services (requires vault password)
+# Deploy services (1Password asks to approve the Tailscale key when a node joins)
 make services
 
 # Deploy applications
@@ -98,43 +97,25 @@ ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml -l ho
 # With tags
 ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml --tags user,ssh
 
-# With vault
-ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml --ask-vault-pass
+# Services
+ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml
 
 # Limit to specific host
-ansible-playbook playbooks/site.yml -i inventories/arpigesh/hosts.yml -l home --ask-vault-pass
+ansible-playbook playbooks/site.yml -i inventories/arpigesh/hosts.yml -l home
 ```
 
-## Vault Management
+## Secrets
 
-Secrets are stored in `inventories/<site>/group_vars/vault.yml` and encrypted with ansible-vault.
-
-```bash
-# Create vault password file (one-time, gitignored)
-echo "your-vault-password" > .vault_pass
-chmod 600 .vault_pass
-
-# Encrypt vault file
-make vault-encrypt
-
-# Edit vault secrets
-make vault-edit
-```
-
-### Vault Variables
-
-| Variable | Description |
-|----------|-------------|
-| `vault_tailscale_auth_key` | Tailscale auth key |
+There is no Ansible vault. The Tailscale auth key is in 1Password at `op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential`. `tailscale_auth_key` in `inventories/arpigesh/host_vars/home.yml` reads it with `op read` at run time, on the laptop only, and only when the node must join the tailnet. See [Secrets Management](../reference/secrets.md).
 
 ## Variables
 
-### Global Defaults (`group_vars/all.yml`)
+### Site Vars (`inventories/arpigesh/group_vars/all/main.yml`)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `default_user` | `mrugesh` | Primary user |
-| `default_github_users` | `[raisedadead, prayashm]` | SSH key sources |
+| `default_github_users` | `[raisedadead]` | SSH key sources |
 | `default_locale_lang` | `en_US.UTF-8` | System locale |
 | `default_timezone` | `Asia/Kolkata` | Timezone |
 | `default_domain` | `lan.mrugesh.net` | FQDN domain |
@@ -142,7 +123,7 @@ make vault-edit
 
 ### Site Overrides
 
-Override in `inventories/<site>/group_vars/all.yml` or `host_vars/<host>.yml`.
+Override in `inventories/<site>/group_vars/all/main.yml` or `host_vars/<host>.yml`.
 
 ## New Host Bootstrap
 

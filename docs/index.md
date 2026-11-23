@@ -4,7 +4,7 @@
 
 | Site | Host | Services | Access |
 |------|------|----------|--------|
-| Arpigesh | `home` | Homebridge | `home.tail<TAB>` |
+| Arpigesh | `home` | Homebridge, Home Assistant (Scrypted paused) | `home.tail<TAB>` |
 | Arpigesh | cluster | TBD | TBD |
 
 ## Documentation

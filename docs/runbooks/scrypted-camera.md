@@ -90,12 +90,12 @@ ______________________________________________________________________
 
 ## Phase 3 - Deploy Scrypted
 
-> **WARNING — use `-t scrypted` ONLY.** Host `home` is a member of both `homebridge_stack` and `scrypted_stack`. Running **bare** `apps.yml` (no tag) matches the homebridge role's `when` clause too, and would **recreate the running Homebridge container**, dropping its HomeKit pairings. Always scope the run with the `scrypted` tag.
+> **NOTE — Scrypted is off.** Since the 2026-11-23 rebuild, host `home` is not in `scrypted_stack`, so `apps.yml` does not deploy Scrypted. The Scrypted data is in the backup on the Mac. Scrypted comes back when `home` is in `scrypted_stack` again. Then use `-t scrypted` so that the run does not change the other apps.
 
 1. From the `ansible/` directory, run **exactly**:
 
    ```bash
-   ansible-playbook playbooks/apps.yml -t scrypted -i inventories/arpigesh/hosts.yml --ask-vault-pass
+   ansible-playbook playbooks/apps.yml -t scrypted -i inventories/arpigesh/hosts.yml
    ```
 
    This deploys the Scrypted role only: `ghcr.io/koush/scrypted:v0.143.0`, `network_mode: host` (required for HomeKit mDNS discovery), `restart: unless-stopped`, volume `./volume:/server/volume`.
@@ -167,4 +167,4 @@ The RTSP **username/password** live in two places only:
 - The **IP Webcam** app on the Nothing Phone 1.
 - The **Scrypted web UI** camera config (stored in Scrypted's persistent `volume/`).
 
-Store them in your **password manager** or as an **ansible-vault** reference for recovery. **Never commit them** to the repo in plaintext. They are not stored in `docker-compose.yml` or any tracked file.
+Store them in **1Password** for recovery. **Never commit them** to the repo in plaintext. They are not stored in `docker-compose.yml` or any tracked file.
