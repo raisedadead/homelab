@@ -1,6 +1,6 @@
 # Ansible Playbooks
 
-Role-based configuration management for multi-site homelab infrastructure.
+Role-based configuration management for homelab infrastructure.
 
 ## Setup
 
@@ -21,10 +21,6 @@ ansible/
 │   │   │   ├── all.yml
 │   │   │   └── vault.yml   # Encrypted secrets
 │   │   └── host_vars/
-│   └── malati/             # Remote site
-│       ├── hosts.yml
-│       ├── group_vars/
-│       └── host_vars/
 ├── roles/
 │   ├── base/               # System setup
 │   │   ├── user/
@@ -33,11 +29,11 @@ ansible/
 │   │   └── hostname/
 │   ├── services/           # Infrastructure
 │   │   ├── docker/
-│   │   ├── tailscale/
-│   │   └── cloudflared/
+│   │   └── tailscale/
 │   └── apps/               # Applications
-│       ├── portainer/
-│       └── homeassistant/
+│       ├── homeassistant/
+│       ├── homebridge/
+│       └── scrypted/
 ├── playbooks/
 │   ├── bootstrap.yml       # Initial host setup
 │   ├── services.yml        # Infrastructure services
@@ -56,8 +52,8 @@ ansible/
 | Playbook | Purpose | Tags |
 |----------|---------|------|
 | `bootstrap.yml` | Initial host setup | user, ssh, locale, hostname |
-| `services.yml` | Infrastructure services | docker, tailscale, cloudflared |
-| `apps.yml` | Container applications | portainer, homeassistant |
+| `services.yml` | Infrastructure services | docker, tailscale |
+| `apps.yml` | Container applications | homeassistant, homebridge, scrypted |
 | `site.yml` | Full deployment | all above |
 | `maintenance/update.yml` | System updates | - |
 | `maintenance/reboot.yml` | Reboot/shutdown | - |
@@ -68,43 +64,45 @@ ansible/
 ### Using Make (Recommended)
 
 ```bash
+# SITE defaults to arpigesh
+
 # Test connection
-make ping SITE=malati
+make ping
 
 # Check system status
-make check SITE=malati
+make check
 
 # Bootstrap new host
-make bootstrap SITE=malati HOST=malati-pi
+make bootstrap HOST=home
 
 # Deploy services (requires vault password)
-make services SITE=malati
+make services
 
 # Deploy applications
-make apps SITE=malati
+make apps
 
 # Full site deployment
-make site SITE=malati
+make site
 
 # System maintenance
-make update SITE=malati
-make reboot SITE=malati
+make update
+make reboot
 ```
 
 ### Using ansible-playbook Directly
 
 ```bash
 # Bootstrap
-ansible-playbook playbooks/bootstrap.yml -i inventories/malati/hosts.yml -l malati-pi
+ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml -l home
 
 # With tags
-ansible-playbook playbooks/bootstrap.yml -i inventories/malati/hosts.yml --tags user,ssh
+ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml --tags user,ssh
 
 # With vault
-ansible-playbook playbooks/services.yml -i inventories/malati/hosts.yml --ask-vault-pass
+ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml --ask-vault-pass
 
 # Limit to specific host
-ansible-playbook playbooks/site.yml -i inventories/malati/hosts.yml -l malati-pi --ask-vault-pass
+ansible-playbook playbooks/site.yml -i inventories/arpigesh/hosts.yml -l home --ask-vault-pass
 ```
 
 ## Vault Management
@@ -117,10 +115,10 @@ echo "your-vault-password" > .vault_pass
 chmod 600 .vault_pass
 
 # Encrypt vault file
-make vault-encrypt SITE=malati
+make vault-encrypt
 
 # Edit vault secrets
-make vault-edit SITE=malati
+make vault-edit
 ```
 
 ### Vault Variables
@@ -128,7 +126,6 @@ make vault-edit SITE=malati
 | Variable | Description |
 |----------|-------------|
 | `vault_tailscale_auth_key` | Tailscale auth key |
-| `vault_cloudflared_token` | Cloudflare tunnel token |
 
 ## Variables
 
@@ -136,7 +133,7 @@ make vault-edit SITE=malati
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `default_user` | `malati` | Primary user |
+| `default_user` | `mrugesh` | Primary user |
 | `default_github_users` | `[raisedadead, prayashm]` | SSH key sources |
 | `default_locale_lang` | `en_US.UTF-8` | System locale |
 | `default_timezone` | `Asia/Kolkata` | Timezone |

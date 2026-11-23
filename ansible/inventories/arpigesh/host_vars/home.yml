@@ -3,7 +3,7 @@
 
 # Network
 ansible_host: home # Tailscale MagicDNS
-ansible_user: mrugesh # Different from default 'malati'
+ansible_user: mrugesh
 
 # Tailscale
 tailscale_hostname: home

@@ -5,11 +5,11 @@ SHELL := /bin/bash
 VENV := .venv
 
 # Default site
-SITE ?= malati
+SITE ?= arpigesh
 
 .PHONY: help
 help: ## Show this help
-	@echo "Usage: make [target] [SITE=malati|arpigesh]"
+	@echo "Usage: make [target] [SITE=arpigesh]"
 	@echo ""
 	@echo "Targets:"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
@@ -17,9 +17,9 @@ help: ## Show this help
 	@echo "Examples:"
 	@echo "  make install                          # Install ansible + deps"
 	@echo "  source $(VENV)/bin/activate           # Activate venv"
-	@echo "  make ping SITE=malati                 # Test connection"
-	@echo "  make bootstrap SITE=malati HOST=malati-pi"
-	@echo "  make site SITE=malati                 # Full deployment"
+	@echo "  make ping                             # Test connection"
+	@echo "  make bootstrap HOST=home"
+	@echo "  make site                             # Full deployment"
 
 .PHONY: install
 install: ## Install ansible and dependencies using uv
@@ -52,7 +52,7 @@ reboot: ## Reboot hosts
 
 .PHONY: bootstrap
 bootstrap: ## Bootstrap new host (requires HOST=hostname)
-	@if [ -z "$(HOST)" ]; then echo "ERROR: HOST required. Usage: make bootstrap SITE=malati HOST=malati-pi"; exit 1; fi
+	@if [ -z "$(HOST)" ]; then echo "ERROR: HOST required. Usage: make bootstrap HOST=home"; exit 1; fi
 	ansible-playbook playbooks/bootstrap.yml -i inventories/$(SITE)/hosts.yml -l $(HOST)
 
 .PHONY: services

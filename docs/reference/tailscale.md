@@ -4,23 +4,14 @@ Tailscale Serve provides HTTPS access to services with valid Let's Encrypt certi
 
 ## Services
 
-### Home Assistant
+No host uses Tailscale Serve now. Example for a service on port 8123:
 
 ```bash
-sudo tailscale serve --service=svc:hass-m --https=443 http://localhost:8123
+sudo tailscale serve --https=443 http://localhost:8123
 ```
 
 - **Backend**: `http://localhost:8123` (HTTP - no TLS)
-- **Frontend**: `https://malati-pi.spitz-tegu.ts.net` (HTTPS via Tailscale)
-
-### Portainer
-
-```bash
-sudo tailscale serve --service=svc:portainer-m --https=443 https+insecure://localhost:9443
-```
-
-- **Backend**: `https+insecure://localhost:9443` (HTTPS with self-signed cert)
-- **Frontend**: `https://malati-pi.spitz-tegu.ts.net:9443` (HTTPS via Tailscale)
+- **Frontend**: `https://<hostname>.<tailnet>.ts.net` (HTTPS via Tailscale)
 
 ## Backend Protocol Reference
 
@@ -28,7 +19,7 @@ sudo tailscale serve --service=svc:portainer-m --https=443 https+insecure://loca
 |--------------|---------------------|----------|
 | HTTP | `http://localhost:PORT` | Service without TLS (e.g., Home Assistant) |
 | HTTPS (valid cert) | `https://localhost:PORT` | Service with valid TLS cert |
-| HTTPS (self-signed) | `https+insecure://localhost:PORT` | Service with self-signed cert (e.g., Portainer) |
+| HTTPS (self-signed) | `https+insecure://localhost:PORT` | Service with self-signed cert |
 
 ## Management Commands
 

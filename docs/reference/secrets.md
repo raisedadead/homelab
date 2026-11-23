@@ -11,7 +11,6 @@ Secrets are stored using **ansible-vault** encrypted files. Each site has its ow
 | Site | File | Secrets |
 |------|------|---------|
 | Arpigesh | `inventories/arpigesh/group_vars/vault.yml` | Tailscale auth key |
-| Malati | `inventories/malati/group_vars/vault.yml` | Tailscale auth key, Cloudflare tunnel token |
 
 ## Secrets Reference
 
@@ -24,13 +23,6 @@ Secrets are stored using **ansible-vault** encrypted files. Each site has its ow
   - Reusable: Yes (for multiple nodes)
   - Expiration: Set based on your preference
   - Tags: Match your ACL tags (e.g., `tag:services`)
-
-### `vault_cloudflared_token`
-
-- **Used by:** `roles/services/cloudflared`
-- **Purpose:** Authenticates the Cloudflare Tunnel daemon
-- **Where to get it:** [Cloudflare Zero Trust Dashboard](https://one.dash.cloudflare.com/) > Access > Tunnels > Create/Configure tunnel
-- **Note:** Each tunnel has its own token
 
 ## Workflow
 
@@ -61,7 +53,6 @@ ansible-vault edit inventories/arpigesh/group_vars/vault.yml
 ```bash
 # After adding real values, encrypt the files
 ansible-vault encrypt inventories/arpigesh/group_vars/vault.yml
-ansible-vault encrypt inventories/malati/group_vars/vault.yml
 ```
 
 ### Common Commands
@@ -112,7 +103,4 @@ ansible/
     arpigesh/
       group_vars/
         vault.yml                # Encrypted secrets for Arpigesh
-    malati/
-      group_vars/
-        vault.yml                # Encrypted secrets for Malati
 ```

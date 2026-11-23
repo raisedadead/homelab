@@ -3,7 +3,6 @@
 # Usage: ansible-playbook playbooks/apps.yml -i inventories/<site>/hosts.yml
 #
 # Tags:
-#   - portainer: Portainer CE
 #   - homeassistant: Home Assistant
 #   - homebridge: Homebridge (HomeKit bridge)
 #   - scrypted: Scrypted (RTSP -> HomeKit + HSV)
@@ -14,10 +13,6 @@
   gather_facts: true
 
   roles:
-    - role: apps/portainer
-      tags: [apps, portainer]
-      when: "'homeassistant_stack' in group_names or 'portainer' in (deploy_apps | default([]))"
-
     - role: apps/homeassistant
       tags: [apps, homeassistant]
       when: "'homeassistant_stack' in group_names or 'homeassistant' in (deploy_apps | default([]))"

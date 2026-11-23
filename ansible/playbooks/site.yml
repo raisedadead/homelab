@@ -36,15 +36,7 @@
     - role: services/tailscale
       tags: [services, tailscale]
 
-    - role: services/cloudflared
-      tags: [services, cloudflared]
-      when: vault_cloudflared_token is defined and vault_cloudflared_token | length > 0
-
     # Applications (conditional based on group membership)
-    - role: apps/portainer
-      tags: [apps, portainer]
-      when: "'homeassistant_stack' in group_names"
-
     - role: apps/homeassistant
       tags: [apps, homeassistant]
       when: "'homeassistant_stack' in group_names"

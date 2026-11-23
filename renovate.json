@@ -34,17 +34,6 @@
       "depNameTemplate": "home-assistant/home-assistant",
       "datasourceTemplate": "docker",
       "registryUrlTemplate": "https://ghcr.io"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/ansible/roles/apps/portainer/defaults/main\\.yml$/"
-      ],
-      "matchStrings": [
-        "portainer_version:\\s*\"(?<currentValue>[^\"]+)\""
-      ],
-      "depNameTemplate": "portainer/portainer-ce",
-      "datasourceTemplate": "docker"
     }
   ]
 }

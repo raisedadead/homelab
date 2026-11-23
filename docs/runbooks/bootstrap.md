@@ -54,7 +54,7 @@ After bootstrap, update inventory to use new user:
 ```yaml
 <hostname>:
   ansible_host: <hostname>  # Can use Tailscale MagicDNS after services
-  ansible_user: malati      # New user from bootstrap
+  ansible_user: mrugesh     # New user from bootstrap
 ```
 
 ### 5. Deploy Services
@@ -74,27 +74,6 @@ make apps SITE=<site>
 ```
 
 ## Site-Specific Procedures
-
-### Malati (Home Assistant)
-
-Full stack deployment:
-
-```bash
-# 1. Bootstrap
-make bootstrap SITE=malati HOST=malati-pi
-
-# 2. Services (Docker, Tailscale, Cloudflared)
-make services SITE=malati
-
-# 3. Apps (Portainer, Home Assistant)
-make apps SITE=malati
-```
-
-Or all-in-one:
-
-```bash
-make site SITE=malati
-```
 
 ### Arpigesh (Homebridge)
 

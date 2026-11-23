@@ -3,7 +3,7 @@
 # Override in inventories/<site>/group_vars/all.yml for site-specific values
 
 # User configuration
-default_user: malati
+default_user: mrugesh
 default_user_shell: /bin/bash
 default_user_groups:
   - sudo
