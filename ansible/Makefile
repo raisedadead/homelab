@@ -28,7 +28,8 @@ install: ## Install ansible and dependencies using uv
 		exit 1; \
 	fi
 	uv sync
-	source $(VENV)/bin/activate && ansible-galaxy install -r requirements.yml --force
+	source $(VENV)/bin/activate && ansible-galaxy install -r requirements.yml --force -p .ansible/roles
+	source $(VENV)/bin/activate && ansible-galaxy collection install -r requirements.yml --force -p .ansible/collections
 
 .PHONY: clean
 clean: ## Remove virtual environment and ansible cache
@@ -57,7 +58,7 @@ bootstrap: ## Bootstrap new host (requires HOST=hostname)
 
 .PHONY: services
 services: ## Deploy infrastructure services
-	ansible-playbook playbooks/services.yml -i inventories/$(SITE)/hosts.yml --ask-vault-pass
+	ansible-playbook playbooks/services.yml -i inventories/$(SITE)/hosts.yml
 
 .PHONY: apps
 apps: ## Deploy applications
@@ -65,15 +66,7 @@ apps: ## Deploy applications
 
 .PHONY: site
 site: ## Full site deployment
-	ansible-playbook playbooks/site.yml -i inventories/$(SITE)/hosts.yml --ask-vault-pass
-
-.PHONY: vault-edit
-vault-edit: ## Edit vault secrets for site
-	ansible-vault edit inventories/$(SITE)/group_vars/vault.yml
-
-.PHONY: vault-encrypt
-vault-encrypt: ## Encrypt vault file for site
-	ansible-vault encrypt inventories/$(SITE)/group_vars/vault.yml
+	ansible-playbook playbooks/site.yml -i inventories/$(SITE)/hosts.yml
 
 .PHONY: lint
 lint: ## Run ansible-lint on playbooks

@@ -1,6 +1,6 @@
 ---
 # Site playbook - Full deployment (bootstrap + services + apps)
-# Usage: ansible-playbook playbooks/site.yml -i inventories/<site>/hosts.yml --ask-vault-pass
+# Usage: ansible-playbook playbooks/site.yml -i inventories/<site>/hosts.yml
 #
 # This playbook runs all roles in order for a complete site deployment.
 

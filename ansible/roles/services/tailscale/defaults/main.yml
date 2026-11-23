@@ -1,8 +1,7 @@
 ---
 # Tailscale role defaults
 
-# Auth key from vault
-tailscale_auth_key: "{{ vault_tailscale_auth_key | default('') }}"
+tailscale_auth_key: ""
 
 # Connection settings
 tailscale_hostname: "{{ inventory_hostname }}"

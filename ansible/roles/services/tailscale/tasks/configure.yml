@@ -1,11 +1,6 @@
 ---
 # Tailscale configuration tasks (idempotent)
 
-- name: Validate auth key is provided
-  ansible.builtin.fail:
-    msg: "tailscale_auth_key is required. Set vault_tailscale_auth_key in your vault file."
-  when: tailscale_auth_key | length == 0
-
 - name: Check Tailscale backend state
   ansible.builtin.command:
     cmd: tailscale status --json
@@ -27,6 +22,13 @@
         tailscale_backend_state != 'Running' or
         tailscale_current_hostname != tailscale_hostname
       }}
+
+- name: Validate auth key is provided
+  ansible.builtin.fail:
+    msg: "tailscale_auth_key is required to join the tailnet. Set it in the host vars."
+  when:
+    - tailscale_needs_auth
+    - tailscale_auth_key | length == 0
 
 - name: Build tailscale up command
   ansible.builtin.set_fact:

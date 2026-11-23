@@ -6,6 +6,7 @@
     cmd: hostname -s
   register: current_hostname
   changed_when: false
+  check_mode: false
 
 - name: Set FQDN hostname
   ansible.builtin.hostname:
@@ -21,3 +22,21 @@
     - hostname_preserve_in_cloud_init
     - ansible_facts['os_family'] == 'Debian'
   failed_when: false
+
+- name: Check for cloud-init config drop-ins
+  ansible.builtin.stat:
+    path: /etc/cloud/cloud.cfg.d
+  register: hostname_cloud_cfg_d
+
+- name: Give cloud-init the FQDN it writes to /etc/hosts on each boot
+  ansible.builtin.copy:
+    content: "fqdn: {{ current_hostname.stdout }}.{{ hostname_domain }}\n"
+    dest: /etc/cloud/cloud.cfg.d/99-fqdn.cfg
+    mode: "0644"
+  when: hostname_cloud_cfg_d.stat.isdir | default(false)
+
+- name: Map the FQDN in /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.1\s'
+    line: "127.0.1.1 {{ current_hostname.stdout }}.{{ hostname_domain }} {{ current_hostname.stdout }}"
