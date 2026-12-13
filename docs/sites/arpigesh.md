@@ -35,7 +35,7 @@ Primary site (home).
 ### Homebridge
 
 - **Host**: `home`
-- **Container**: `homebridge/homebridge:2026-10-23` (pinned in the role defaults; Renovate updates it)
+- **Container**: `homebridge/homebridge:2026-12-11` (pinned in the role defaults; Renovate updates it)
 - **Access**: Tailscale MagicDNS
 - **Purpose**: HomeKit bridge for non-HomeKit smart devices
 - **Web UI**: `https://home:8581` (self-signed certificate)
