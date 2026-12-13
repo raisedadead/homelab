@@ -43,7 +43,7 @@ Primary site (home).
 ### Home Assistant
 
 - **Host**: `home`
-- **Container**: `ghcr.io/home-assistant/home-assistant:2026.11.2` (pinned in the role defaults)
+- **Container**: `ghcr.io/home-assistant/home-assistant:2026.12.2` (pinned in the role defaults)
 - **Access**: Tailscale MagicDNS
 - **Purpose**: Dashboards; WiZ and Elgato integrations
 - **Web UI**: `http://home:8123`
