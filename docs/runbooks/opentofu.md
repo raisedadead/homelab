@@ -1,8 +1,8 @@
 # OpenTofu
 
-**Audience:** operator. **Trigger:** you change the Cloudflare DNS, or you make the R2 state bucket for the first time.
+**Audience:** operator. **Trigger:** you change the Cloudflare DNS or the tailnet policy, or you make the R2 state bucket for the first time.
 
-This runbook tells you how to run OpenTofu on the `terraform/bootstrap` and `terraform/cloudflare` stacks. The stacks are in [Cloudflare](../reference/cloudflare.md#stacks).
+This runbook tells you how to run OpenTofu on the `terraform/bootstrap`, `terraform/cloudflare` and `terraform/tailscale` stacks. The stacks are in [Cloudflare](../reference/cloudflare.md#stacks).
 
 Run each command in the stack folder, for example `cd terraform/cloudflare`.
 
