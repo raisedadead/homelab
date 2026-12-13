@@ -1,19 +1,14 @@
 ---
 # Home Assistant configuration files
 
-- name: Check if configuration.yaml exists
-  ansible.builtin.stat:
-    path: "{{ homeassistant_config_dir }}/configuration.yaml"
-  register: ha_config
-
-- name: Deploy initial configuration.yaml
+- name: Deploy configuration.yaml
   ansible.builtin.template:
     src: configuration.yaml.j2
     dest: "{{ homeassistant_config_dir }}/configuration.yaml"
     mode: "0644"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
-  when: not ha_config.stat.exists
+  notify: Restart Home Assistant
 
 - name: Create empty automation/script/scene files if missing
   ansible.builtin.copy:
@@ -27,13 +22,6 @@
     - automations.yaml
     - scripts.yaml
     - scenes.yaml
-
-- name: Remove the migrated http include from configuration.yaml
-  ansible.builtin.lineinfile:
-    path: "{{ homeassistant_config_dir }}/configuration.yaml"
-    regexp: "^(# HTTP configuration - managed by Ansible via http.yaml|http:.*)$"
-    state: absent
-  notify: Restart Home Assistant
 
 - name: Remove the migrated http.yaml
   ansible.builtin.file:
