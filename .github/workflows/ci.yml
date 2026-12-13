@@ -39,3 +39,11 @@ jobs:
           tofu_wrapper: false
       - name: Check the format
         run: tofu fmt -check -recursive terraform
+      - name: Validate the bootstrap stack
+        run: |
+          tofu -chdir=terraform/bootstrap init -backend=false -lockfile=readonly -input=false
+          tofu -chdir=terraform/bootstrap validate
+      - name: Validate the cloudflare stack
+        run: |
+          tofu -chdir=terraform/cloudflare init -backend=false -lockfile=readonly -input=false
+          tofu -chdir=terraform/cloudflare validate

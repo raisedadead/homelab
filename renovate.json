@@ -8,6 +8,12 @@
       "matchPackageNames": [
         "/^boto/"
       ]
+    },
+    {
+      "matchFileNames": [
+        "terraform/**"
+      ],
+      "automerge": false
     }
   ],
   "customManagers": [
