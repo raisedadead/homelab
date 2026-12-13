@@ -1,0 +1,4 @@
+# 1Password references for the R2 state backend. No values.
+AWS_ACCESS_KEY_ID=op://1P-CLI-AND-API/Homelab-Tofu-State-R2/username
+AWS_SECRET_ACCESS_KEY=op://1P-CLI-AND-API/Homelab-Tofu-State-R2/password
+AWS_ENDPOINT_URL_S3=op://1P-CLI-AND-API/Homelab-Tofu-State-R2/endpoint

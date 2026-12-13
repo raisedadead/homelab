@@ -1,0 +1,5 @@
+# 1Password references for the bootstrap stack. No values.
+TF_VAR_cloudflare_api_token=op://1P-CLI-AND-API/CF-Account-Token-Homelab/dqvayr3sly4gttc2zwwgr7hvqu
+TF_VAR_cloudflare_account_id=op://1P-CLI-AND-API/Cloudflare-Homelab-Account/account_id
+TF_VAR_cloudflare_zone_id_mrugesh_net=op://1P-CLI-AND-API/Cloudflare-Homelab-Account/zone_id_mrugesh_net
+TF_VAR_state_passphrase=op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password
