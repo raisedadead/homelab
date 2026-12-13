@@ -64,10 +64,10 @@ Scrypted is off since the 2026-11-23 rebuild. `home` is not in `scrypted_stack`.
 ## Network
 
 - LAN: `192.168.1.200/24` on `wlan0` (onboard Wi-Fi; address from DHCP, with a router reservation on the Wi-Fi MAC)
-- Tailscale: Connected (`home`, `100.123.141.31`, tag `tag:services`); offers exit node
+- Tailscale: Connected (`home`, tag `tag:services`); offers exit node
 - Subnet `192.168.1.0/24` — reserve `.201` for the play-area camera phone
 - Camera node: Nothing Phone 1 (`192.168.1.201`, Android IP Webcam, RTSP source) — LAN-only, zero WAN egress
-- Apple TV home hub (`100.69.144.110`) — HomeKit Secure Video E2E to iCloud+
+- Apple TV home hub — HomeKit Secure Video E2E to iCloud+
 
 ## Ansible Inventory
 
