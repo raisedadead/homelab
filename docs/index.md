@@ -17,7 +17,8 @@
 - [Ansible Playbooks](runbooks/ansible-playbooks.md) - Configuration management
 - [Bootstrap](runbooks/bootstrap.md) - New host setup
 - [Mac Work Tailnet](runbooks/mac-work-tailnet.md) - Work tailnet from a Mac on the personal tailnet
+- [OpenTofu](runbooks/opentofu.md) - Plan and apply the Cloudflare stacks
 
 ### Reference
 - [Tailscale](reference/tailscale.md) - Mesh VPN, serve config
-- [Cloudflare](reference/cloudflare.md) - DNS, Terraform
+- [Cloudflare](reference/cloudflare.md) - DNS, OpenTofu

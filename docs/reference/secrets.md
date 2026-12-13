@@ -1,10 +1,10 @@
 # Secrets Management
 
-This document tells you where the homelab Ansible configuration gets its secrets.
+This document tells you where the homelab Ansible and OpenTofu configuration gets its secrets.
 
 ## Overview
 
-The secrets are in 1Password. The repository has no Ansible vault and no secret values. Ansible reads each secret from 1Password at run time, on the laptop only.
+The secrets are in 1Password. The repository has no Ansible vault and no secret values. Ansible and OpenTofu read each secret from 1Password at run time, on the laptop only.
 
 ## Public repository
 
@@ -24,6 +24,21 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | Secret | 1Password reference | Read by |
 |--------|---------------------|---------|
 | Tailscale auth key | `op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential` | `tailscale_auth_key` in `inventories/arpigesh/host_vars/home.yml` |
+| Cloudflare root token | `op://1P-CLI-AND-API/CF-Account-Token-Homelab/dqvayr3sly4gttc2zwwgr7hvqu` (the field ID of `API Token`) | `terraform/bootstrap/op.refs` |
+| Cloudflare account ID | `op://1P-CLI-AND-API/Cloudflare-Homelab-Account/account_id` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
+| `mrugesh.net` zone ID | `op://1P-CLI-AND-API/Cloudflare-Homelab-Account/zone_id_mrugesh_net` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
+| OpenTofu state passphrase | `op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
+| R2 state keys and endpoint | `op://1P-CLI-AND-API/Homelab-Tofu-State-R2/username`, `password`, `endpoint` | `terraform/backend.refs` |
+| Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
+
+### OpenTofu
+
+- **Refs files:** `terraform/backend.refs` and `terraform/<stack>/op.refs` hold only `NAME=op://...` lines. They hold no values.
+- **How OpenTofu reads them:** the `.envrc` of each stack runs `op inject` on its refs files through direnv. `op inject` reads `OP_ACCOUNT` to pick the 1Password account. The `onepassword` provider of the `bootstrap` stack also reads `OP_ACCOUNT`, and 1Password asks you to approve each `tofu` run of that stack. The commands are in the [OpenTofu runbook](../runbooks/opentofu.md).
+- **Made by hand:** `CF-Account-Token-Homelab`, `Cloudflare-Homelab-Account` and `Homelab-Tofu-State-Passphrase`.
+- **Made by the `bootstrap` stack:** `Homelab-Tofu-State-R2` (the R2 state keys and the endpoint) and `Homelab-Tofu-DNS-Token`. In the Cloudflare dashboard, the two tokens are `homelab-tofu-state` and `homelab-tofu-dns`.
+- **After a pull:** read the change to `terraform/.envrc` and the refs files before you enter a stack folder. The command is in the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
+- **Root token:** use it only for `bootstrap` runs. It holds "Account API Tokens: Read and Edit" and "Workers R2 Storage: Read and Edit" on the account, and "DNS: Read and Edit" and "Zone: Read" on `mrugesh.net` only. Make it in the dashboard: a `cf` OAuth login cannot grant "Account API Tokens Write".
 
 ### Tailscale auth key
 
@@ -68,7 +83,8 @@ If the node must join the tailnet, 1Password asks you to approve the read. If th
 
 ## Security Notes
 
-- No secret value is in the repository. The inventory holds only the `op read` command.
+- No secret value is in the repository. The inventory holds only the `op read` command, and the refs files hold only `op://` references.
+- OpenTofu encrypts its state and plans with the state passphrase.
 - The Tailscale tasks that use the key have `no_log: true`.
 - A one-time key works for one node only. Make a new key for each join.
 - Ansible runs only from the laptop, where 1Password is installed.
