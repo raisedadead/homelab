@@ -49,10 +49,14 @@ Do not change the config in the Web UI. The next play writes over `config.json`.
 - **Host**: `home`
 - **Container**: `ghcr.io/home-assistant/home-assistant:2026.12.2` (pinned in the role defaults)
 - **Access**: Tailscale MagicDNS
-- **Purpose**: Dashboards; WiZ and Elgato integrations
+- **Purpose**: Dashboards. Apple Home, through Homebridge, controls the lights and holds the automations.
 - **Web UI**: `http://home:8123`
 - **Disk writes**: recorder `commit_interval: 30`
 - **HTTP settings**: in the UI, under Settings > System > Network, not in `configuration.yaml`. After a rebuild, turn on the IP ban and set the login attempts threshold to 5 there.
+- **Config**: every play writes `configuration.yaml` from `roles/apps/homeassistant/templates/configuration.yaml.j2`. When the file changes, the play restarts Home Assistant.
+- **Deploy**: in `ansible/`, run `ansible-playbook playbooks/apps.yml -l home --tags homeassistant --check --diff` first. Read the diff, then run the same command without `--check --diff`.
+
+Do not change `configuration.yaml` on `home`. The next play writes over it. Change the template, then run the play.
 
 ### Scrypted (paused)
 
