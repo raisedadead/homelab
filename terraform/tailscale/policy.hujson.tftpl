@@ -1,0 +1,21 @@
+{
+	"tagOwners": {"tag:services": ["autogroup:admin", "autogroup:owner", "autogroup:member"]},
+
+	"grants": [
+		{
+			"src": ["*"],
+			"dst": ["*"],
+			"ip":  ["*"],
+		},
+	],
+
+	"ssh": [
+		{
+			"action": "accept",
+			"src":    ["autogroup:member"],
+			"dst":    ["tag:services"],
+			"users":  ["mrugesh", "malati"],
+		},
+	],
+	"nodeAttrs": [],
+}

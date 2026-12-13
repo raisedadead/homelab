@@ -1,0 +1,6 @@
+# 1Password references for the tailscale stack. No values.
+TAILSCALE_OAUTH_CLIENT_ID=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza
+TAILSCALE_OAUTH_CLIENT_SECRET=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/sa5rucda74z3gxx3yapljb5oiy
+TF_VAR_state_passphrase=op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password
+TF_VAR_dns_nameserver=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/dns_nameserver
+TF_VAR_split_dns_nameserver=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/split_dns_nameserver

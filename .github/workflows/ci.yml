@@ -47,3 +47,7 @@ jobs:
         run: |
           tofu -chdir=terraform/cloudflare init -backend=false -lockfile=readonly -input=false
           tofu -chdir=terraform/cloudflare validate
+      - name: Validate the tailscale stack
+        run: |
+          tofu -chdir=terraform/tailscale init -backend=false -lockfile=readonly -input=false
+          tofu -chdir=terraform/tailscale validate
