@@ -30,13 +30,14 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | OpenTofu state passphrase | `op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
 | R2 state keys and endpoint | `op://1P-CLI-AND-API/Homelab-Tofu-State-R2/username`, `password`, `endpoint` | `terraform/backend.refs` |
 | Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
+| R2 backup keys, endpoint and bucket | `op://1P-CLI-AND-API/Homelab-Backups-R2/username`, `password`, `endpoint`, `bucket` | Nothing reads it today. |
 
 ### OpenTofu
 
 - **Refs files:** `terraform/backend.refs` and `terraform/<stack>/op.refs` hold only `NAME=op://...` lines. They hold no values.
 - **How OpenTofu reads them:** the `.envrc` of each stack runs `op inject` on its refs files through direnv. `op inject` reads `OP_ACCOUNT` to pick the 1Password account. The `onepassword` provider of the `bootstrap` stack also reads `OP_ACCOUNT`, and 1Password asks you to approve each `tofu` run of that stack. The commands are in the [OpenTofu runbook](../runbooks/opentofu.md).
 - **Made by hand:** `CF-Account-Token-Homelab`, `Cloudflare-Homelab-Account` and `Homelab-Tofu-State-Passphrase`.
-- **Made by the `bootstrap` stack:** `Homelab-Tofu-State-R2` (the R2 state keys and the endpoint) and `Homelab-Tofu-DNS-Token`. In the Cloudflare dashboard, the two tokens are `homelab-tofu-state` and `homelab-tofu-dns`.
+- **Made by the `bootstrap` stack:** `Homelab-Tofu-State-R2` (the R2 state keys and the endpoint), `Homelab-Tofu-DNS-Token` and `Homelab-Backups-R2` (the R2 backup keys, the endpoint and the bucket). In the Cloudflare dashboard, the three tokens are `homelab-tofu-state`, `homelab-tofu-dns` and `homelab-backups`.
 - **After a pull:** read the change to `terraform/.envrc` and the refs files before you enter a stack folder. The command is in the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
 - **Root token:** use it only for `bootstrap` runs. It holds "Account API Tokens: Read and Edit" and "Workers R2 Storage: Read and Edit" on the account, and "DNS: Read and Edit" and "Zone: Read" on `mrugesh.net` only. Make it in the dashboard: a `cf` OAuth login cannot grant "Account API Tokens Write".
 

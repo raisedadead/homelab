@@ -25,8 +25,17 @@ The zone is the `cloudflare_zone` resource in `terraform/cloudflare/main.tf`. Ea
 
 | Stack | Manages | Cloudflare token (1Password item) |
 |-------|---------|-----------------------------------|
-| `terraform/bootstrap` | The R2 bucket `homelab-tfstate`, the tokens `homelab-tofu-state` and `homelab-tofu-dns`, and their 1Password items | The root token, `CF-Account-Token-Homelab` |
+| `terraform/bootstrap` | The R2 buckets `homelab-tfstate` and `homelab-backups`, the tokens `homelab-tofu-state`, `homelab-tofu-dns` and `homelab-backups`, and their 1Password items | The root token, `CF-Account-Token-Homelab` |
 | `terraform/cloudflare` | The `mrugesh.net` zone and its records | The token `homelab-tofu-dns`, `Homelab-Tofu-DNS-Token` |
+
+## Backup bucket
+
+The R2 bucket `homelab-backups` holds the homelab backups. The token `homelab-backups` can read and write the objects in this bucket only. The bucket has two lifecycle rules:
+
+- Objects under `homebridge/daily/` expire after 30 days.
+- Unfinished multipart uploads stop after 1 day.
+
+If you remove `cloudflare_r2_bucket_lifecycle.backups` from the stack, the rules stay on the bucket. Delete them in the Cloudflare dashboard.
 
 ## Import blocks
 
@@ -38,7 +47,7 @@ The zone is the `cloudflare_zone` resource in `terraform/cloudflare/main.tf`. Ea
 terraform/
 ├── .envrc                 # use_op: loads a refs file from 1Password
 ├── backend.refs           # 1Password references for the R2 state backend
-├── bootstrap/             # R2 state bucket, tokens and their 1Password items
+├── bootstrap/             # R2 buckets, tokens and their 1Password items
 └── cloudflare/
     ├── .envrc             # Loads op.refs and ../backend.refs
     ├── backend.tf         # s3 backend on R2
