@@ -12,7 +12,7 @@ sudo tailscale serve --https=443 http://localhost:8123
 
 - **Backend**: `http://localhost:8123` (HTTP - no TLS)
 - **Frontend**: `https://<hostname>.<tailnet>.ts.net` (HTTPS via Tailscale)
-- **Home Assistant**: its `http.yaml` trusts no proxy, so it answers 400 to Serve. Before you use Serve, add `use_x_forwarded_for: true` and `trusted_proxies` with only `127.0.0.1` and `::1` to the role's `http.yaml.j2`. Do not trust the LAN or the Tailscale address ranges.
+- **Home Assistant**: it trusts no proxy, so it answers 400 to Serve. Its HTTP settings are in the UI, under Settings > System > Network, not in `configuration.yaml`. Before you use Serve, set it there to accept forwarded headers from `127.0.0.1` and `::1` only. Do not trust the LAN or the Tailscale address ranges.
 
 ## Backend Protocol Reference
 

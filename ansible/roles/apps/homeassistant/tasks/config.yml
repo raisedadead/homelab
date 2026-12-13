@@ -28,23 +28,17 @@
     - scripts.yaml
     - scenes.yaml
 
-- name: Deploy managed http.yaml config
-  ansible.builtin.template:
-    src: http.yaml.j2
-    dest: "{{ homeassistant_config_dir }}/http.yaml"
-    mode: "0644"
-    owner: "{{ ansible_user }}"
-    group: "{{ ansible_user }}"
-  register: ha_http_config
-  notify: Restart Home Assistant
-
-- name: Ensure http include exists in configuration.yaml
+- name: Remove the migrated http include from configuration.yaml
   ansible.builtin.lineinfile:
     path: "{{ homeassistant_config_dir }}/configuration.yaml"
-    regexp: "^http:"
-    line: "http: !include http.yaml"
-    state: present
+    regexp: "^(# HTTP configuration - managed by Ansible via http.yaml|http:.*)$"
+    state: absent
   notify: Restart Home Assistant
+
+- name: Remove the migrated http.yaml
+  ansible.builtin.file:
+    path: "{{ homeassistant_config_dir }}/http.yaml"
+    state: absent
 
 - name: Deploy docker-compose file
   ansible.builtin.template:

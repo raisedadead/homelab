@@ -48,6 +48,7 @@ Primary site (home).
 - **Purpose**: Dashboards; WiZ and Elgato integrations
 - **Web UI**: `http://home:8123`
 - **Disk writes**: recorder `commit_interval: 30`
+- **HTTP settings**: in the UI, under Settings > System > Network, not in `configuration.yaml`. After a rebuild, turn on the IP ban and set the login attempts threshold to 5 there.
 
 ### Scrypted (paused)
 
