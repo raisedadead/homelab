@@ -6,6 +6,19 @@ This document tells you where the homelab Ansible configuration gets its secrets
 
 The secrets are in 1Password. The repository has no Ansible vault and no secret values. Ansible reads each secret from 1Password at run time, on the laptop only.
 
+## Public repository
+
+The repository is public. Do not commit these:
+
+- a secret value
+- a tailnet DNS name: write `<tailnet>` instead
+- a Tailscale `100.x` address: name the device instead
+- a public IP address
+
+Private IP ranges are fine. The rules are in `.gitleaks.toml`. `.gitleaksignore` lists the old findings in the git history by fingerprint, so a full scan passes.
+
+If a finding is a false positive, add `gitleaks:allow` in a comment on that line.
+
 ## Secrets
 
 | Secret | 1Password reference | Read by |

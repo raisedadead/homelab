@@ -1,0 +1,6 @@
+7a2219378a9312c080a219f41deac5b82bf8ea70:ansible/inventory/hosts.ini:tailnet-dns-name:2
+e9e21870a2684fa9fd51dc04a744bc746d94dfaf:ansible/docs/tailscale-serve.md:tailnet-dns-name:14
+e9e21870a2684fa9fd51dc04a744bc746d94dfaf:ansible/docs/tailscale-serve.md:tailnet-dns-name:23
+76d3d7baf2739291d081afcc98e448e59b603fd0:docs/sites/arpigesh.md:tailscale-ip:43
+2236d8b70398d9380454ca83e530e3213001e390:docs/sites/arpigesh.md:tailscale-ip:55
+b03956963a4cea0e6cc791d4575c2865e4825c56:docs/sites/arpigesh.md:tailscale-ip:66

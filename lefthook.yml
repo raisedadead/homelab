@@ -1,0 +1,7 @@
+pre-commit:
+  commands:
+    gitleaks:
+      run: gitleaks git --pre-commit --staged --redact --no-banner --verbose
+    tofu-fmt:
+      glob: "*.tf"
+      run: tofu fmt -check {staged_files}
