@@ -31,6 +31,7 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | R2 state keys and endpoint | `op://1P-CLI-AND-API/Homelab-Tofu-State-R2/username`, `password`, `endpoint` | `terraform/backend.refs` |
 | Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
 | R2 backup keys, endpoint and bucket | `op://1P-CLI-AND-API/Homelab-Backups-R2/username`, `password`, `endpoint`, `bucket` | Nothing reads it today. |
+| Homebridge PIN, Xiaomi tokens and bridge IDs | the Environment `homelab-homebridge`: `HOMEBRIDGE_PIN`, `XIAOMI_TOKEN_LIVING`, `XIAOMI_TOKEN_OFFICE`, `XIAOMI_TOKEN_BEDSIDE`, `HOMEBRIDGE_BRIDGE_ID`, `HOMEBRIDGE_WIZ_BRIDGE_ID`, `HOMEBRIDGE_ELGATO_BRIDGE_ID`, `HOMEBRIDGE_XIAOMI_BRIDGE_ID` | `ansible/.envrc` (`op run --environment`) |
 | Tailscale OAuth client and DNS nameservers | `op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza` (the field ID of `Client ID`), `sa5rucda74z3gxx3yapljb5oiy` (the field ID of `Client secret`), `dns_nameserver`, `split_dns_nameserver` | `terraform/tailscale/op.refs` |
 
 ### OpenTofu
@@ -54,6 +55,16 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 - **How Ansible reads it:** `host_vars/home.yml` sets `tailscale_auth_key` to a `pipe` lookup that runs `op read --account my.1password.com op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential`.
 - **When Ansible reads it:** only when the node must join the tailnet. An inventory read, `--syntax-check`, `--list-tasks` and a services run on a node that is already on the tailnet do not call `op`.
 
+### Homebridge secrets
+
+- **Where:** the 1Password Environment `homelab-homebridge`. An Environment holds key-value secrets for one consumer, apart from the vault items.
+- **Bridge IDs:** the 4 bridge usernames look like MAC addresses. Keep them out of the repository.
+- **How Ansible reads them:** when you enter `ansible/`, direnv runs `ansible/.envrc`. It loads the root `.envrc` for `OP_ACCOUNT`, then runs `op run --account "$OP_ACCOUNT" --environment <ID> -- direnv dump`, and 1Password asks you to approve the read. `op run` takes the Environment ID, not the name. The ID is in `ansible/.envrc`.
+- **What the role does:** it reads each secret with `lookup('ansible.builtin.env', ...)`. A play that runs without these variables stops at the task `Check the Homebridge secrets from op run`, and the error names each missing secret.
+- **Change a value:** in the 1Password app, open **Developer** > **View Environments** > `homelab-homebridge`, and edit the secret. Then run `direnv reload` in `ansible/`, and run the Homebridge play.
+
+Do not run the Homebridge play outside `ansible/`, where direnv does not load the secrets.
+
 ## Workflow
 
 ### Make a new key
@@ -70,7 +81,7 @@ cd ~/DEV/rd/homelab/ansible
 op read --account my.1password.com "op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential" | grep -c '^tskey-auth-'
 
 # Prints "msg": true when Ansible reads the key
-.venv/bin/ansible localhost -i inventories/arpigesh/hosts.yml -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
+ansible localhost -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
 ```
 
 1Password asks you to approve each read.

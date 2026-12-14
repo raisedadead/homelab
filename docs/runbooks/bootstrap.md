@@ -6,7 +6,7 @@ Onboarding a new Raspberry Pi into the homelab.
 
 - Raspberry Pi Imager on the Mac
 - 1Password on the Mac, with the Tailscale auth key (see [Secrets Management](../reference/secrets.md))
-- `make install` done in `ansible/`
+- `make install` and `direnv allow` done in `ansible/`. direnv puts `ansible-playbook` on the `PATH` and sets the arpigesh inventory.
 - The Mac's SSH key for `mrugesh` is a `raisedadead` GitHub key
 
 ## Quick Start
@@ -46,9 +46,9 @@ Edit `ansible/inventories/<site>/hosts.yml` and `host_vars/<hostname>.yml`. `ans
 
 ```bash
 cd ansible
-.venv/bin/ansible-playbook playbooks/bootstrap.yml -i inventories/<site>/hosts.yml -l <hostname> -e ansible_host=<address> --ask-become-pass
-.venv/bin/ansible-playbook playbooks/services.yml -i inventories/<site>/hosts.yml -l <hostname> -e ansible_host=<address>
-.venv/bin/ansible-playbook playbooks/apps.yml -i inventories/<site>/hosts.yml -l <hostname>
+ansible-playbook playbooks/bootstrap.yml -i inventories/<site>/hosts.yml -l <hostname> -e ansible_host=<address> --ask-become-pass
+ansible-playbook playbooks/services.yml -i inventories/<site>/hosts.yml -l <hostname> -e ansible_host=<address>
+ansible-playbook playbooks/apps.yml -i inventories/<site>/hosts.yml -l <hostname>
 ```
 
 The services play joins the tailnet. 1Password asks you to approve the read of the Tailscale key.
@@ -100,7 +100,7 @@ Make a one-time, pre-approved auth key with tag `tag:services`, and save it in 1
 
 ```bash
 op read --account my.1password.com "op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential" | grep -c '^tskey-auth-'
-.venv/bin/ansible localhost -i inventories/arpigesh/hosts.yml -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
+ansible localhost -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
 ```
 
 The first command prints `1`. The second prints `"msg": true`.
@@ -114,12 +114,12 @@ orb create --isolated -a arm64 -c <user-data.yml> debian:trixie home-rehearsal
 ssh -o StrictHostKeyChecking=accept-new mrugesh@home-rehearsal.orb.local 'grep -q trixie /etc/os-release && sudo -n true && echo ready'
 ```
 
-In `ansible/`, run each play with `-e ansible_host=home-rehearsal.orb.local`. Skip the hostname and the tailnet join:
+In `ansible/`, run each play with `-e ansible_host=home-rehearsal.orb.local`. Skip the hostname, the tailnet join and Homebridge. A rehearsal Homebridge would get the live PIN and tokens and use the same bridge IDs as `home`:
 
 ```bash
-.venv/bin/ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml -l home -e ansible_host=home-rehearsal.orb.local --skip-tags hostname
-.venv/bin/ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml -l home -e ansible_host=home-rehearsal.orb.local --skip-tags tailscale-configure
-.venv/bin/ansible-playbook playbooks/apps.yml -i inventories/arpigesh/hosts.yml -l home -e ansible_host=home-rehearsal.orb.local
+ansible-playbook playbooks/bootstrap.yml -l home -e ansible_host=home-rehearsal.orb.local --skip-tags hostname
+ansible-playbook playbooks/services.yml -l home -e ansible_host=home-rehearsal.orb.local --skip-tags tailscale-configure
+ansible-playbook playbooks/apps.yml -l home -e ansible_host=home-rehearsal.orb.local --skip-tags homebridge
 ```
 
 Each recap must show `unreachable=0 failed=0`. Fix the cause of each failure in the roles, then run the play again. When all three pass, delete the machine:
@@ -153,9 +153,9 @@ ssh-keygen -R home-rehearsal.orb.local
 In `ansible/`, with `A=<the LAN address>`:
 
 ```bash
-.venv/bin/ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml -l home -e ansible_host=$A --ask-become-pass
+ansible-playbook playbooks/bootstrap.yml -l home -e ansible_host=$A --ask-become-pass
 ssh -o BatchMode=yes mrugesh@$A 'sudo -n true && echo sudo-ok'
-.venv/bin/ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml -l home -e ansible_host=$A
+ansible-playbook playbooks/services.yml -l home -e ansible_host=$A
 ```
 
 The services play joins the tailnet as `home`. 1Password can ask more than once to approve the read of the key. In the Tailscale Admin Console, approve `home` as an exit node if it shows "awaiting approval".
@@ -173,11 +173,13 @@ Compare the pairing counts on the host with `pairing-baseline.txt` before you co
 
 ### Deploy the apps
 
+Unlock 1Password. In `ansible/`, direnv runs `ansible/.envrc`, which loads the Homebridge secrets from the Environment `homelab-homebridge`. If direnv shows an error, run `direnv allow` in `ansible/`, and check that the root `.envrc` sets `OP_ACCOUNT`. The Homebridge play writes `config.json` from the template.
+
 Run Homebridge first, then all apps:
 
 ```bash
-.venv/bin/ansible-playbook playbooks/apps.yml -i inventories/arpigesh/hosts.yml -l home --tags homebridge
-.venv/bin/ansible-playbook playbooks/apps.yml -i inventories/arpigesh/hosts.yml -l home
+ansible-playbook playbooks/apps.yml -l home --tags homebridge
+ansible-playbook playbooks/apps.yml -l home
 ```
 
 The Home Assistant role waits 120 s for port 8123. A first start can take longer. If the wait stops the play, run the same command again. The compose file has not changed, so the container is not made again.

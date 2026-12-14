@@ -39,6 +39,10 @@ Primary site (home).
 - **Access**: Tailscale MagicDNS
 - **Purpose**: HomeKit bridge for non-HomeKit smart devices
 - **Web UI**: `https://home:8581` (self-signed certificate)
+- **Config**: the role renders `config.json` from `roles/apps/homebridge/templates/config.json.j2`. The other values are in `host_vars/home.yml`. The PIN, the Xiaomi tokens and the bridge IDs come from 1Password: see [Secrets](../reference/secrets.md#homebridge-secrets).
+- **Deploy**: in `ansible/`, run `ansible-playbook playbooks/apps.yml -l home --tags homebridge`.
+
+Do not change the config in the Web UI. The next play writes over `config.json`. Change the template or `host_vars/home.yml`, then run the play.
 
 ### Home Assistant
 

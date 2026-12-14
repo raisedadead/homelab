@@ -7,8 +7,10 @@ Role-based configuration management for homelab infrastructure.
 ```bash
 cd ansible
 make install
-source .venv/bin/activate
+direnv allow
 ```
+
+`direnv allow` lets `ansible/.envrc` run. It puts `.venv/bin` on the `PATH` and sets `ANSIBLE_INVENTORY` to the arpigesh inventory, so you run `ansible-playbook` with no `-i`. It also loads the Homebridge secrets from 1Password each time you enter `ansible/`, and 1Password asks you to approve the read. The root `.envrc` must set `OP_ACCOUNT`. See [Secrets Management](../reference/secrets.md#homebridge-secrets).
 
 ## Directory Structure
 
@@ -60,7 +62,23 @@ ansible/
 
 ## Usage
 
-### Using Make (Recommended)
+Run each command in `ansible/`.
+
+```bash
+# Bootstrap
+ansible-playbook playbooks/bootstrap.yml -l home
+
+# With tags
+ansible-playbook playbooks/bootstrap.yml --tags user,ssh
+
+# Services
+ansible-playbook playbooks/services.yml
+
+# Limit to specific host
+ansible-playbook playbooks/site.yml -l home
+```
+
+### Using Make
 
 ```bash
 # SITE defaults to arpigesh
@@ -86,22 +104,6 @@ make site
 # System maintenance
 make update
 make reboot
-```
-
-### Using ansible-playbook Directly
-
-```bash
-# Bootstrap
-ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml -l home
-
-# With tags
-ansible-playbook playbooks/bootstrap.yml -i inventories/arpigesh/hosts.yml --tags user,ssh
-
-# Services
-ansible-playbook playbooks/services.yml -i inventories/arpigesh/hosts.yml
-
-# Limit to specific host
-ansible-playbook playbooks/site.yml -i inventories/arpigesh/hosts.yml -l home
 ```
 
 ## Secrets
