@@ -1,0 +1,63 @@
+{
+    "bridge": {
+        "name": {{ homebridge_bridge.name | to_json }},
+        "username": {{ homebridge_bridge.username | to_json }},
+        "port": {{ homebridge_bridge.port | int }},
+        "pin": {{ homebridge_pin | to_json }},
+        "advertiser": "avahi"
+    },
+    "accessories": [],
+    "platforms": [
+        {
+            "name": "Config",
+            "platform": "config",
+            "port": {{ homebridge_port | int }},
+            "theme": "orange",
+            "nodeUpdatePolicy": "all",
+            "wallpaper": "ui-wallpaper.jpeg",
+            "bridges": [
+                {"username": {{ homebridge_wiz_bridge.username | to_json }}},
+                {"username": {{ homebridge_xiaomi_bridge.username | to_json }}},
+                {"username": {{ homebridge_elgato_bridge.username | to_json }}}
+            ],
+            "ssl": {
+                "selfSignedHostnames": ["localhost", "127.0.0.1"],
+                "selfSigned": true
+            }
+        },
+        {
+            "name": "WizSmarthome",
+            "enableScenes": false,
+            "lastStatus": false,
+            "refreshInterval": 600,
+            "_bridge": {{ homebridge_wiz_bridge | to_json }},
+            "discoveryInterval": 1800,
+            "pingFailuresBeforeOffline": 3,
+            "platform": "WizSmarthome"
+        },
+        {
+            "name": "Elgato Key Lights",
+            "switchOnDurationMs": 100,
+            "useIP": false,
+            "platform": "ElgatoKeyLights",
+            "_bridge": {{ homebridge_elgato_bridge | to_json }}
+        },
+        {
+            "name": "Xiaomi Home",
+            "pollingInterval": 60,
+            "devices": [
+{% for device in homebridge_xiaomi_devices %}
+                {
+                    "name": {{ device.name | to_json }},
+                    "ip": {{ device.ip | to_json }},
+                    "token": {{ lookup('ansible.builtin.env', device.token_env, default=undef()) | to_json }},
+                    "model": {{ device.model | to_json }}
+                }{{ "," if not loop.last else "" }}
+{% endfor %}
+            ],
+            "_bridge": {{ homebridge_xiaomi_bridge | to_json }},
+            "platform": "XiaomiHome"
+        }
+    ],
+    "disabledPlugins": []
+}

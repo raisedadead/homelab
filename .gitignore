@@ -41,6 +41,7 @@ __pycache__/
 .envrc
 !terraform/.envrc
 !terraform/*/.envrc
+!ansible/.envrc
 *.crt
 *.key
 

@@ -1,0 +1,8 @@
+---
+- name: Restart Homebridge
+  community.docker.docker_compose_v2:
+    project_src: "{{ homebridge_deploy_dir }}"
+    state: restarted
+  when:
+    - not (homebridge_render_only | bool)
+    - not (homebridge_deploy.changed | default(false))

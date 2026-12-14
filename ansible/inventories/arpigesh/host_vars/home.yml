@@ -13,6 +13,44 @@ tailscale_exit_node: true
 homebridge_deploy_dir: /home/mrugesh/homebridge
 homebridge_config_dir: /home/mrugesh/homebridge/homebridge
 homebridge_timezone: Asia/Kolkata
+homebridge_env_names:
+  - HOMEBRIDGE_PIN
+  - HOMEBRIDGE_BRIDGE_ID
+  - HOMEBRIDGE_WIZ_BRIDGE_ID
+  - HOMEBRIDGE_ELGATO_BRIDGE_ID
+  - HOMEBRIDGE_XIAOMI_BRIDGE_ID
+  - XIAOMI_TOKEN_OFFICE
+  - XIAOMI_TOKEN_LIVING
+  - XIAOMI_TOKEN_BEDSIDE
+homebridge_bridge:
+  name: Homebridge
+  username: "{{ lookup('ansible.builtin.env', 'HOMEBRIDGE_BRIDGE_ID', default=undef()) }}"
+  port: 51678
+homebridge_wiz_bridge:
+  name: Homebridge Wiz Lan
+  username: "{{ lookup('ansible.builtin.env', 'HOMEBRIDGE_WIZ_BRIDGE_ID', default=undef()) }}"
+  port: 35026
+homebridge_elgato_bridge:
+  username: "{{ lookup('ansible.builtin.env', 'HOMEBRIDGE_ELGATO_BRIDGE_ID', default=undef()) }}"
+  port: 54409
+  name: Homebridge Key Lights
+homebridge_xiaomi_bridge:
+  name: Homebridge Xiaomi Home
+  username: "{{ lookup('ansible.builtin.env', 'HOMEBRIDGE_XIAOMI_BRIDGE_ID', default=undef()) }}"
+  port: 54631
+homebridge_xiaomi_devices:
+  - name: Office Floor Lamp
+    ip: 192.168.1.71
+    model: yeelink.light.color3
+    token_env: XIAOMI_TOKEN_OFFICE
+  - name: Living Floor Lamp
+    ip: 192.168.1.70
+    model: yeelink.light.color3
+    token_env: XIAOMI_TOKEN_LIVING
+  - name: Bedside Lamp
+    ip: 192.168.1.72
+    model: yeelink.light.bslamp2
+    token_env: XIAOMI_TOKEN_BEDSIDE
 
 # Scrypted
 scrypted_deploy_dir: /home/mrugesh/scrypted
