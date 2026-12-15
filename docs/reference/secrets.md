@@ -14,8 +14,9 @@ The repository is public. Do not commit these:
 - a tailnet DNS name: write `<tailnet>` instead
 - a Tailscale `100.x` address: name the device instead
 - a public IP address
+- a MAC address or a part of one, a serial number, or a device ID from the hardware: see [Home Assistant](home-assistant.md#do-not-commit)
 
-Private IP ranges are fine. The rules are in `.gitleaks.toml`. `.gitleaksignore` lists the old findings in the git history by fingerprint, so a full scan passes.
+Private IP ranges are fine. `.gitleaks.toml` adds rules for the tailnet name, the `100.x` address and the public IP. It has no rule for a MAC address, a serial number or a device ID: check those by hand. `.gitleaksignore` lists the old findings in the git history by fingerprint, so a full scan passes.
 
 If a finding is a false positive, add `gitleaks:allow` in a comment on that line.
 
@@ -32,6 +33,7 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
 | R2 backup keys, endpoint and bucket | `op://1P-CLI-AND-API/Homelab-Backups-R2/username`, `password`, `endpoint`, `bucket` | Nothing reads it today. |
 | Homebridge PIN, Xiaomi tokens and bridge IDs | the Environment `homelab-homebridge`: `HOMEBRIDGE_PIN`, `XIAOMI_TOKEN_LIVING`, `XIAOMI_TOKEN_OFFICE`, `XIAOMI_TOKEN_BEDSIDE`, `HOMEBRIDGE_BRIDGE_ID`, `HOMEBRIDGE_WIZ_BRIDGE_ID`, `HOMEBRIDGE_ELGATO_BRIDGE_ID`, `HOMEBRIDGE_XIAOMI_BRIDGE_ID` | `ansible/.envrc` (`op run --environment`) |
+| Home Assistant token (admin, long-lived) | `op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential` | `hass-cli`: see [Home Assistant](home-assistant.md#change-a-name-with-hass-cli) |
 | Tailscale OAuth client and DNS nameservers | `op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza` (the field ID of `Client ID`), `sa5rucda74z3gxx3yapljb5oiy` (the field ID of `Client secret`), `dns_nameserver`, `split_dns_nameserver` | `terraform/tailscale/op.refs` |
 
 ### OpenTofu

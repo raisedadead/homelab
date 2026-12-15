@@ -22,3 +22,4 @@
 ### Reference
 - [Tailscale](reference/tailscale.md) - Policy, DNS, serve config
 - [Cloudflare](reference/cloudflare.md) - DNS, OpenTofu
+- [Home Assistant](reference/home-assistant.md) - Naming rules, hass-cli
