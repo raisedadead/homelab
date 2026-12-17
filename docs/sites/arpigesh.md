@@ -39,10 +39,25 @@ Primary site (home).
 - **Access**: Tailscale MagicDNS
 - **Purpose**: HomeKit bridge for non-HomeKit smart devices
 - **Web UI**: `https://home:8581` (self-signed certificate)
-- **Config**: the role renders `config.json` from `roles/apps/homebridge/templates/config.json.j2`. The other values are in `host_vars/home.yml`. The PIN, the Xiaomi tokens and the bridge IDs come from 1Password: see [Secrets](../reference/secrets.md#homebridge-secrets).
+- **Config**: Save changes in the Web UI. A normal deploy keeps the existing `config.json`, including one restored from backup. Only a missing file is seeded from `roles/apps/homebridge/templates/config.json.j2`, `host_vars/home.yml` and [1Password](../reference/secrets.md#homebridge-secrets).
 - **Deploy**: in `ansible/`, run `ansible-playbook playbooks/apps.yml -l home --tags homebridge`.
 
-Do not change the config in the Web UI. The next play writes over `config.json`. Change the template or `host_vars/home.yml`, then run the play.
+Take an encrypted snapshot on the Mac after UI changes and before replacing the config. Keep the age key in 1Password. The template is not a backup of the UI settings, plugins or pairings. Never paste either config into logs or Git.
+
+To compare the template with the live file, run these commands from `ansible/`. The first writes a root-only candidate without restarting Homebridge. The second compares bytes without printing values (exit 0: identical, 1: different, anything else: error).
+
+```sh
+ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_render_only=true
+ssh home 'sudo cmp -s ~/homebridge/homebridge/config.json ~/homebridge/homebridge/config.json.candidate'
+```
+
+If they differ, keep the live file and make selective changes in the UI. To **replace the entire file**, including any UI edits, first check the template inputs privately, especially the bridge IDs and PIN. Run the following only for a deliberate replacement. It renders again from current inputs, not from the candidate, and can restart Homebridge. Never set this flag in inventory.
+
+```sh
+ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_replace_config=true
+```
+
+Remove the candidate after comparison: `ssh home 'sudo rm -f ~/homebridge/homebridge/config.json.candidate'`.
 
 ### Home Assistant
 

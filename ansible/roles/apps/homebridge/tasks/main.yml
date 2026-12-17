@@ -2,33 +2,64 @@
 # Homebridge deployment tasks
 # NOTE: Designed to safely adopt existing containers without recreation
 
+- name: Check for an existing Homebridge config
+  ansible.builtin.stat:
+    path: "{{ homebridge_config_dir }}/config.json"
+    get_checksum: false
+    get_mime: false
+  register: homebridge_config
+
 - name: Ensure Homebridge directories exist
+  when: not (homebridge_render_only | bool) or not homebridge_config.stat.exists
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
-    mode: "0755"
+    mode: "0700"
     owner: "{{ ansible_user }}"
     group: "{{ ansible_user }}"
   loop:
     - "{{ homebridge_deploy_dir }}"
     - "{{ homebridge_config_dir }}"
 
-- name: Check the Homebridge secrets from op run
-  ansible.builtin.assert:
-    that: lookup('ansible.builtin.env', item) | length > 0
-    fail_msg: "{{ item }} is not set: run the play from ansible/ with direnv allowed"
-    quiet: true
-  loop: "{{ homebridge_env_names }}"
-
-- name: Render Homebridge config.json
-  ansible.builtin.template:
-    src: config.json.j2
-    dest: "{{ homebridge_config_dir }}/{{ 'config.json.candidate' if homebridge_render_only | bool else 'config.json' }}"
+# The container runs as root. Tighten old permissions without touching UI edits.
+- name: Protect the existing Homebridge config
+  when:
+    - homebridge_config.stat.exists
+    - not (homebridge_render_only | bool)
+  ansible.builtin.file:
+    path: "{{ homebridge_config_dir }}/config.json"
+    state: file
     owner: root
     group: root
-    mode: "0644"
-  no_log: true
-  notify: Restart Homebridge
+    mode: "0600"
+    follow: false
+  diff: false
+
+- name: Seed Homebridge or render an explicitly requested config
+  when: >-
+    not homebridge_config.stat.exists or
+    homebridge_render_only | bool or
+    homebridge_replace_config | bool
+  block:
+    - name: Check the Homebridge secrets from op run
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', item) | length > 0
+        fail_msg: "{{ item }} is not set: run the play from ansible/ with direnv allowed"
+        quiet: true
+      loop: "{{ homebridge_env_names }}"
+
+    - name: Render Homebridge config.json
+      ansible.builtin.template:
+        src: config.json.j2
+        dest: "{{ homebridge_config_dir }}/{{ 'config.json.candidate' if homebridge_render_only | bool else 'config.json' }}"
+        force: "{{ homebridge_render_only | bool or homebridge_replace_config | bool }}"
+        validate: /usr/bin/python3 -m json.tool %s /dev/null
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      notify: Restart Homebridge
 
 - name: Deploy docker-compose file
   when: not homebridge_render_only | bool
