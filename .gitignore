@@ -36,6 +36,21 @@ ansible/.vault_pass
 __pycache__/
 *.pyc
 
+# Local project research and handoffs
+.scratchpad/
+/AGENTS.md
+/.omp/
+
+# Private runtime data and encrypted snapshots
+.storage/
+*.age
+cachedAccessories*
+AccessoryInfo.*.json
+IdentifierCache.*.json
+monitor.html
+illustration.json
+inventory.json
+
 # Secrets
 *.env
 .envrc

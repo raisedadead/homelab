@@ -49,9 +49,11 @@ The repository is public. These Home Assistant and Homebridge values identify a 
 - a MAC address, and a part of one. The default WiZ names end in the last 6 characters of the MAC: `WiZ RGBW Tunable <tail>`.
 - a serial number, such as an Elgato serial
 - a Yeelight device ID, which is the `unique_id` of its entity
-- a HomeKit accessory ID and a Homebridge bridge ID
-- the list of rooms and the devices in each room
+- a HomeKit accessory ID, Homebridge bridge ID, pairing PIN or setup QR code
+- an ADB serial number or the output of `adb devices`
+- the list of rooms and the devices in each room, including screenshots and command output
+- Home Assistant or Homebridge state, configuration, dashboard exports and backups, even encrypted ones
 
-Use the naming rules, the entity ID pattern and the private IP address instead. Read the devices and the areas with `device list` and `area list`.
+Use the naming rules, placeholders such as `light.<room>_floor_lamp` and a private IP address instead. Keep live values and exports on the private host or Mac, outside the checkout. Do not paste them into agent chats or logs.
 
-`.gitleaks.toml` has no rule for these values. Check the diff yourself before you commit.
+`.gitleaks.toml` catches common identifier and export formats, not every serial number, room name or device list. Review the diff by hand before committing. See [Public repository](secrets.md#public-repository).
