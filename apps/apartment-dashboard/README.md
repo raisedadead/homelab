@@ -1,0 +1,54 @@
+# Apartment dashboard
+
+The studio and apartment previews use **synthetic** devices. Neither connects to a home or runs on the frame. The separate [Mac monitor](../../docs/runbooks/home-display.md#read-only-mac-monitor) shows live readings only when started explicitly.
+
+## Run on macOS
+
+Use Python 3.13 via uv, Node 26 with npm, GNU Make and Google Chrome. To test with another installed Chromium browser, set `CHROMIUM_EXECUTABLE` to its executable path. From the repository root:
+
+```sh
+cd apps/apartment-dashboard
+make build
+make preview
+```
+
+Open [the frame preview](http://127.0.0.1:4173/frame) for the full landscape screen, [WebView](http://127.0.0.1:4173/frame?webview) for the space below the browser toolbar, or [the studio](http://127.0.0.1:4173/) for your current window. Try Read, Relax and Movie. Refresh to pick up edits in `preview/` and reset the simulated devices. Stop with Ctrl-C.
+
+The first build installs locked dependencies locally and fetches two checksum-pinned [Hollako v2.12.4](https://github.com/Hollako/Home-Assistant-3D-Floorplan/releases/tag/v2.12.4) files. The preview serves only the required files on loopback. No CDN, account, Blender install or HA token is needed.
+
+[Apartment mock](http://127.0.0.1:4173/frame?apartment) · [Responsive](http://127.0.0.1:4173/apartment). Tap a bulb to show that room’s controls, or tap the room itself to zoom. Drag to rotate. The four preset buttons in the side panel affect the selected room; **Scenes** affects all lights. Rooms, device placements, playback and light states are fictional. Refresh to reset. This view is separate from the studio and is not part of the Home Assistant YAML.
+
+Use **More** (•••) for appearance. Tap the color circle next to brightness for color and white temperature. Tap outside or press Escape to dismiss without moving the device list. Reset appears after you move the camera.
+
+[Read-only apartment](http://127.0.0.1:4173/apartment?monitor) shows synthetic readings without device commands or scenes. **Offline · last known** means the feed stopped; **Unavailable** applies to one device. Missing readings show as **Unknown**, not as off or zero. Run `node tests/monitor.mjs` to replay changes and reconnection in an isolated browser.
+
+## Edit and verify
+
+| Change | Source | Check |
+| --- | --- | --- |
+| Room, openings, furniture and anchors | `config/floorplan.json`, `config/materials.json` | `make model` |
+| Mesh optimization and validation | `scripts/asset.mjs` | `make assets` |
+| Entity actions, lighting presets and zone | `config/bindings.yaml`, `scripts/card.py` | `make dashboard` |
+| Local controls and themes | `preview/` | `make test` |
+
+`make build` runs all stages, including Playwright in installed Chrome. Inspect `output/preview/` for screenshots and the dimensioned plan, `output/validation.json` for hashes and checks, and `output/khronos.json` for glTF diagnostics. Desktop results are not Frameo performance measurements.
+
+`output/dashboard.yaml` pairs the same 3D card and preset actions with native Home Assistant light and temperature tiles. The browser simulates the devices and previews a custom layout, clock and color controls. It does not reproduce Home Assistant’s native styling or change any device.
+
+Keep `config/` fictional. Keep private evidence under ignored `inputs/` (create `inputs/scans/` if needed). `schemas/` describes future measurements and approved entities. This build neither reads scans nor infers actual dimensions. Do not publish scans, exports, credentials, household screenshots or private geometry.
+
+### Inspect a private scan separately
+
+Place an unchanged USDZ under `inputs/scans/` on encrypted storage. Run `uv run --locked --group scan python scripts/scan.py inputs/scans/<file>.usdz`. Open the resulting SVG in `output/private/` locally. The drawing projects named structural meshes with their world transforms; it does not infer room boundaries, calibrate dimensions or place devices. The normal build and preview server never use it.
+
+## Optional landscape frame check
+
+With **only the intended frame** authorized over ADB (or selected with `ANDROID_SERIAL`), run `node tests/frame.mjs` after a successful build. This opens a temporary WebView Shell page in the foreground and orbits the synthetic room. The test sends the preview over ADB, not a LAN web server. No installation or login. The loaded page works until it is reloaded or the activity closes. Return with Home and turn off ADB after testing.
+
+`output/validation.json` records the visible viewport, load time over the debugging transport and WebGL redraws during the gesture. Redraws are not display refresh rate or a sustained performance guarantee. A new build clears the device result.
+
+## Home Assistant boundary
+
+There is no deploy step. Before a trial, review the bindings, resource URLs and diff, then take a [verified encrypted snapshot](../../docs/runbooks/home-display.md#encrypted-snapshots). **Approval required** for any upload, resource registration or dashboard change. `/local` assets do not require authentication; never use that route for private geometry.
+
+For an approved synthetic trial only: on the HA Container host, stage `apartment.glb` and `three.bundle.min.js` in an otherwise unused `/config/www/` path matching the generated URLs. Register `Home-Assistant-3D-Floorplan.js` from the same release once as a module. Never replace existing files. Use a separate storage dashboard at `/apartment-pilot/studio`, not **Home**. Map only approved trial entities before saving the YAML through the raw editor. Reload the browser and confirm the assets load. To roll back, remove the trial dashboard and only its newly added, unshared resource and files. No live installation has been made.

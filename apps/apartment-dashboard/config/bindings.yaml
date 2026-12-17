@@ -1,0 +1,34 @@
+synthetic: true
+ambient_entity: sun.sun
+presets:
+  - name: Read
+    icon: mdi:book-open-page-variant
+    brightness_pct: 100
+    rgb_color: [255, 255, 255]
+  - name: Relax
+    icon: mdi:sofa
+    brightness_pct: 55
+    rgb_color: [255, 178, 86]
+  - name: Movie
+    icon: mdi:movie-open
+    brightness_pct: 20
+    rgb_color: [255, 85, 64]
+bindings:
+  - anchor_id: pendant
+    mesh_node: pendant
+    zone_id: studio
+    entity: light.demo_pendant
+    name: Pendant
+    icon: mdi:lightbulb
+    marker_display: icon
+    tap_action: toggle
+    hold_action: more-info
+  - anchor_id: thermometer
+    mesh_node: thermometer
+    zone_id: studio
+    entity: sensor.demo_temperature
+    name: Temperature
+    icon: mdi:thermometer
+    marker_display: icon
+    tap_action: more-info
+    hold_action: more-info

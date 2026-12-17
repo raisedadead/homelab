@@ -1,0 +1,25 @@
+[project]
+name = "apartment-dashboard"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "numpy==2.5.5",
+  "pyyaml==6.0.5",
+  "shapely==2.2.0",
+  "trimesh==5.2.5",
+  "websockets==15.0.1",
+]
+
+[dependency-groups]
+scan = [
+    "types-usd==24.5.2",
+    "usd-core==26.11",
+]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+include = ["scripts", "tests"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["scripts"]
