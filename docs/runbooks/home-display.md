@@ -1,0 +1,129 @@
+# Home display
+
+Home Assistant serves the live dashboard on the Pi. The frame runs a separate offline launcher. See [how the home display works](../architecture.md#home-display-how-it-works) for the architecture diagram.
+
+The [3D room prototype](../../apps/apartment-dashboard/README.md) runs locally with simulated devices. It is separate from the live **Home** dashboard.
+
+## What owns each change?
+
+| Change | Where to make it | What keeps it |
+|---|---|---|
+| Containers and Home Assistant `configuration.yaml` | Ansible roles in `ansible/roles/apps/` | Git and the next play |
+| Home Assistant cards, areas, names and integrations | Home Assistant UI or its API | The mounted config directory and encrypted snapshots |
+| Homebridge settings, plugins and pairings | Homebridge UI; Ansible seeds a missing config | The mounted Homebridge directory and encrypted snapshots |
+| Frame startup and recovery | Home display and Android Home settings | Installed app and default Home selection on the frame |
+| DNS, buckets and tailnet | OpenTofu | Encrypted remote state |
+
+Don't put the same dashboard under OpenTofu or YAML management. Applying it would undo later UI changes. The public repository holds the layout recipe, not a copy of the household. See [secrets](../reference/secrets.md) and [naming](../reference/home-assistant.md).
+
+## Work from the Mac
+
+Use the repository root, on the home LAN. Install `uv`, `jq`, `age`, the 1Password CLI and Android platform tools. Check the SSH host key for `mrugesh@192.168.1.200` against the Pi before first use. The dashboard CLI uses the Home Assistant WebSocket API over SSH, not a token over Wi-Fi. No extra MCP server is required.
+
+1. Before a change, take a [snapshot](#encrypted-snapshots). Avoid simultaneous UI and agent edits.
+2. Create **Home** once. This leaves the default Overview alone. Running `seed` again keeps the saved dashboard, including UI edits.
+
+   ```sh
+   HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- scripts/home-dashboard seed
+   ```
+
+3. Open [Home](http://home.mrugesh.net:8123/home-dash/now). The initial view uses a clock, Met weather, speaker status and assigned lights grouped by area. It skips hidden and disabled entities. Tap a light tile or its icon to switch it. Speakers and weather are informational. Use the pencil to move or edit cards and **Save**. New devices do not automatically add cards.
+4. After saving, take another snapshot. A normal Ansible run does not restore old dashboard or Homebridge settings.
+
+### Agent edits
+
+Use the same `HASS_TOKEN=… op run … -- scripts/home-dashboard` command above, replacing `seed` with one of these arguments:
+
+| Arguments | Purpose |
+|---|---|
+| `status` | Read the revision and counts without names or IDs |
+| `show \| jq '[.views[].sections[].cards[].type]'` | Pipe private JSON directly to a local filter. Only print the result you need. |
+| `edit <revision> '.views[0].max_columns = 2'` | Apply a reviewed jq expression in memory to that revision. This example sets the column limit. |
+
+Read the current layout first. Have only one editor: the CLI rejects stale revisions and checks again before saving, but HA has no atomic compare-and-swap. It reads the result back. If creation stops after the sidebar entry appears, inspect the entry in the UI before removing an empty entry or adding cards. Never delete a populated dashboard to rerun the seed.
+
+Keep private values out of jq arguments, shell history, logs, terminal transcripts and screenshots. Never edit HA's `.storage` files directly. Use [hass-cli](../reference/home-assistant.md) for device administration. For Homebridge, see [candidate and replacement](../sites/arpigesh.md#homebridge). A candidate is not a merge: reconcile UI changes before any replacement. Don't toggle devices, pair accessories, restart services or install apps without the operator's approval.
+
+## Read-only Mac monitor
+
+Use this to check the illustrated dashboard against live lights and speakers. It does not change Home Assistant, Homebridge, Apple Home or the frame. The monitor needs Bun, a [built dashboard](../../apps/apartment-dashboard/README.md) and your existing private `illustration.json` in an encrypted directory outside the checkout (mode `0700`).
+
+```sh
+cd apps/apartment-dashboard
+work="$HOME/Library/Application Support/Apartment Dashboard"
+HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- .venv/bin/python -m scripts.monitor mrugesh@192.168.1.200 "$work"
+```
+
+A temporary file opens in your browser. **Read only** means connected; **Offline · last known** means the readings may be stale. Restart the monitor after renaming or adding devices. Stop with Ctrl-C or let it expire after one hour. Close the tab afterwards. Never share the file.
+
+## Frameo
+
+1. Keep the frame powered and join the home Wi-Fi. [Frameo’s ADB instructions](https://support.frameo.com/hc/en-us/articles/6126183308434--How-to-Enable-ADB-on-Your-Frame) require opting into the beta program in **Settings → About**, then enabling **ADB Access**. Leave photo transfer off.
+2. Confirm the address on the frame under **Settings → Wi-Fi**. On models that advertise `_adb._tcp` on port 5555, use the following from the Mac. Do not commit the address, serial or ADB service name. Never connect to an unidentified device.
+
+   ```sh
+   export ANDROID_SERIAL='<frame-ip>:5555'
+   scripts/home-frame connect
+   ```
+
+3. Leave **About** open. `connect` preserves an existing session and waits up to a minute for authorization (GNU coreutils). Accept Frameo’s warning if shown; an Android prompt may never appear. If still unauthorized, switch **ADB Access** off and on once and rerun `connect`. Only `Authorized Frameo device` confirms shell access and the Frameo package. For USB, unset `ANDROID_SERIAL`, connect one frame and run `scripts/home-frame inspect`.
+
+After a power cycle, check the address again. The Wi-Fi MAC can change, so a router reservation may not follow the frame. ADB is for maintenance, not automatic startup.
+
+### Offline launcher trial
+
+With JDK 17, `ANDROID_HOME` pointing to an Android SDK with platform 34 and Build Tools 34.0.0, run `apps/frame-launcher/build`. This produces `apps/frame-launcher/out/frame-unsigned.apk`. It does not sign, install or select a Home app. Keep signing keys outside the checkout.
+
+For the first installation only, create the signing identity with `scripts/home-frame-sign init`. Never recreate it for an update. After each build, `scripts/home-frame-sign sign` reads the same identity from 1Password and writes `apps/frame-launcher/out/frame.apk`. Signing does not install the app.
+
+The app shows **Coming soon** without network access. The top-right button returns to recovery. Choosing **Open Frameo** opens the stock app once; it does not change the default.
+
+Before changing Home, check **Open Frameo** and **Home app**. Leave Frameo enabled. Choose **Allow Home selection** and confirm, then tap **Home app → Home display**. Android may clear the old default as soon as the new option appears. Finish the selection before powering down.
+
+When Home display starts as Home, tap **Stay in recovery** within three seconds to skip the viewer. To go back permanently, choose **Withdraw from Home** and confirm. Check that **Home app** is Frameo before uninstalling anything. Wait at least 30 seconds after changing the default before shutting down.
+
+If the Frameo logo stays on screen after Android has booted, reconnect to the current confirmed address. With an authorized shell, open Frameo once to clear its startup screen, then press Home:
+
+```sh
+adb shell am start -a android.intent.action.MAIN -c android.intent.category.HOME -p net.frameo.frame
+# Wait until the logo is gone.
+scripts/home-frame home
+```
+
+### Frame preview with light controls
+
+Use this only on trusted Wi-Fi. Legacy ADB on port 5555 is authenticated but **not encrypted**. It carries household status, not Home Assistant credentials. Do not forward the port through a router. The frame needs the built-in Chromium WebView Shell. Install Google Chrome on the Mac. With the same `ANDROID_SERIAL` set, run:
+
+```sh
+HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- scripts/home-preview
+```
+
+This preview does not start at boot. The Mac sends an image of the saved dashboard every ten seconds. Anyone at the frame can switch available lights set to **Toggle** without confirmation. If a change isn't confirmed, check the light before trying again. Keep private cards off this view and don't sign in through WebView Shell.
+
+Leave the Mac awake and the process running. If you edit the layout, restart the preview to pick up the saved view. Stop with Ctrl-C, then run `scripts/home-frame home` to open the current Android Home app (normally Frameo). Disconnect with `adb disconnect "$ANDROID_SERIAL"` and turn off ADB Access on the frame when finished. Disconnecting alone leaves the listener enabled.
+
+## Encrypted snapshots
+
+On the Mac, run `scripts/home-snapshot init` **once**. It creates a new age identity in 1Password. Never replace it: old snapshots need that key. Then run:
+
+```sh
+file=$(scripts/home-snapshot snapshot) && scripts/home-snapshot verify "$file"
+```
+
+The SSH stream goes directly into age. Only verified ciphertext is published under `~/Backups/homelab/`. Verification decrypts in memory, checks the archive and required state including Homebridge pairing data. The snapshot includes credentials. Keep it outside the checkout and retain access to the 1Password vault.
+
+These are on-demand live config copies, not a scheduled backup or a transaction across services. They exclude recorder history, logs, old backups and installed plugin dependencies. They do not cover Frameo photos, Apple Home automations or loss of the Mac. Keep normal recovery backups too.
+
+## Restore a snapshot
+
+Use a trusted, verified snapshot. This procedure stages the data separately; it does not overwrite a running installation. Set `file` to the encrypted archive on the Mac. With `scripts/home-snapshot verify "$file"` successful, run:
+
+```sh
+set -o pipefail
+op read --account my.1password.com op://1P-CLI-AND-API/Homelab-Home-Snapshot-Age/password |
+  age -d -i - "$file" |
+  ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes mrugesh@192.168.1.200 \
+    'umask 077 && mkdir "$HOME/home-restore" && sudo -n tar -xzpf - --numeric-owner -C "$HOME/home-restore" 2>/dev/null'
+```
+
+If the pipeline fails, do not use the staged files. On the replacement host, keep both containers stopped. Keep the old directories for rollback, replace `~/homeassistant/` and `~/homebridge/homebridge/` with the corresponding staged directories preserving permissions, and restore plugin dependencies from the saved package manifest. Never run two copies with the same HomeKit identity. Follow [bootstrap](bootstrap.md#deploy-the-apps) without a config replacement. Check the dashboard revision, UI settings and pairings before retiring the old copy.

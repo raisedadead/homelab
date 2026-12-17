@@ -14,9 +14,10 @@ The repository is public. Do not commit these:
 - a tailnet DNS name: write `<tailnet>` instead
 - a Tailscale `100.x` address: name the device instead
 - a public IP address
-- a MAC address or a part of one, a serial number, or a device ID from the hardware: see [Home Assistant](home-assistant.md#do-not-commit)
+- a MAC address or part of one, a hardware or ADB serial number, a device ID or a HomeKit pairing code
+- room and device lists, live configuration, dashboard exports, state and backups: see [Home Assistant](home-assistant.md#do-not-commit)
 
-Private IP ranges are fine. `.gitleaks.toml` adds rules for the tailnet name, the `100.x` address and the public IP. It has no rule for a MAC address, a serial number or a device ID: check those by hand. `.gitleaksignore` lists the old findings in the git history by fingerprint, so a full scan passes.
+Private IP ranges are fine. `.gitleaks.toml` checks for tailnet names, Tailscale and public IP addresses, MAC addresses, MAC tails in common entity IDs and WiZ names, labelled hardware identifiers, ADB serials, HomeKit pairing codes and common Home Assistant storage and dashboard exports. Run scans with `--redact`. Review the diff by hand too: the rules cannot recognise every identifier or inventory. `.gitleaksignore` lists old findings in the git history by fingerprint.
 
 If a finding is a false positive, add `gitleaks:allow` in a comment on that line.
 
@@ -33,7 +34,9 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
 | R2 backup keys, endpoint and bucket | `op://1P-CLI-AND-API/Homelab-Backups-R2/username`, `password`, `endpoint`, `bucket` | Nothing reads it today. |
 | Homebridge PIN, Xiaomi tokens and bridge IDs | the Environment `homelab-homebridge`: `HOMEBRIDGE_PIN`, `XIAOMI_TOKEN_LIVING`, `XIAOMI_TOKEN_OFFICE`, `XIAOMI_TOKEN_BEDSIDE`, `HOMEBRIDGE_BRIDGE_ID`, `HOMEBRIDGE_WIZ_BRIDGE_ID`, `HOMEBRIDGE_ELGATO_BRIDGE_ID`, `HOMEBRIDGE_XIAOMI_BRIDGE_ID` | `ansible/.envrc` (`op run --environment`) |
-| Home Assistant token (admin, long-lived) | `op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential` | `hass-cli`: see [Home Assistant](home-assistant.md#change-a-name-with-hass-cli) |
+| Home Assistant token (admin, long-lived) | `op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential` | `hass-cli` and [home-dashboard](../runbooks/home-display.md). Never store it on the frame. |
+| Local snapshot age identity | `op://1P-CLI-AND-API/Homelab-Home-Snapshot-Age/password` | `scripts/home-snapshot`, created once by `init` |
+| Frame app signing key | `Homelab-Frame-Signing` in `1P-CLI-AND-API` | `scripts/home-frame-sign` reads the encrypted Android keystore and password. Keep this item for all updates. |
 | Tailscale OAuth client and DNS nameservers | `op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza` (the field ID of `Client ID`), `sa5rucda74z3gxx3yapljb5oiy` (the field ID of `Client secret`), `dns_nameserver`, `split_dns_nameserver` | `terraform/tailscale/op.refs` |
 
 ### OpenTofu
@@ -62,8 +65,8 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 - **Where:** the 1Password Environment `homelab-homebridge`. An Environment holds key-value secrets for one consumer, apart from the vault items.
 - **Bridge IDs:** the 4 bridge usernames look like MAC addresses. Keep them out of the repository.
 - **How Ansible reads them:** when you enter `ansible/`, direnv runs `ansible/.envrc`. It loads the root `.envrc` for `OP_ACCOUNT`, then runs `op run --account "$OP_ACCOUNT" --environment <ID> -- direnv dump`, and 1Password asks you to approve the read. `op run` takes the Environment ID, not the name. The ID is in `ansible/.envrc`.
-- **What the role does:** it reads each secret with `lookup('ansible.builtin.env', ...)`. A play that runs without these variables stops at the task `Check the Homebridge secrets from op run`, and the error names each missing secret.
-- **Change a value:** in the 1Password app, open **Developer** > **View Environments** > `homelab-homebridge`, and edit the secret. Then run `direnv reload` in `ansible/`, and run the Homebridge play.
+- **What the role does:** it reads the secrets with `lookup('ansible.builtin.env', ...)` when seeding a missing config, rendering a candidate or explicitly replacing the config. Normal runs keep the live config, including UI edits.
+- **Change a value:** in the 1Password app, open **Developer** > **View Environments** > `homelab-homebridge`, and edit the secret. Then run `direnv reload` in `ansible/`. Follow the [Homebridge procedure](../sites/arpigesh.md#homebridge) to reconcile the new value with the live config. A normal play does not rotate existing credentials.
 
 Do not run the Homebridge play outside `ansible/`, where direnv does not load the secrets.
 

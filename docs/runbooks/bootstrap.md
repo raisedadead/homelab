@@ -173,7 +173,7 @@ Compare the pairing counts on the host with `pairing-baseline.txt` before you co
 
 ### Deploy the apps
 
-Unlock 1Password. In `ansible/`, direnv runs `ansible/.envrc`, which loads the Homebridge secrets from the Environment `homelab-homebridge`. If direnv shows an error, run `direnv allow` in `ansible/`, and check that the root `.envrc` sets `OP_ACCOUNT`. The Homebridge play writes `config.json` from the template.
+Unlock 1Password. In `ansible/`, direnv runs `ansible/.envrc`, which loads the Homebridge secrets from the Environment `homelab-homebridge`. If direnv shows an error, run `direnv allow` in `ansible/`, and check that the root `.envrc` sets `OP_ACCOUNT`. The Homebridge play keeps a restored `config.json`. It renders the template only if the file is missing or you explicitly request a replacement. For an encrypted configuration snapshot, [restore both services](home-display.md#restore-a-snapshot) before starting either container.
 
 Run Homebridge first, then all apps:
 

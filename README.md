@@ -1,18 +1,19 @@
 # homelab
 
-> Infrastructure as code for my home lab.
+Infrastructure, applications and operator tools for my Raspberry Pi homelab. The [site guide](docs/sites/arpigesh.md) covers the hosts and services. Remote access uses Tailscale.
 
-## What is this about?
+## Repository map
 
-Ansible playbooks and OpenTofu configs managing a home lab, reached remotely via Tailscale mesh VPN.
+| Path | Responsibility | Start here |
+| --- | --- | --- |
+| [apps/apartment-dashboard](apps/apartment-dashboard/) | Local 3D dashboard with simulated controls or a read-only monitor | [Build and preview](apps/apartment-dashboard/README.md) |
+| [apps/frame-launcher](apps/frame-launcher/) | Offline Android display and touch controls for maintenance | [Build locally](docs/runbooks/home-display.md#offline-launcher-trial) |
+| [scripts](scripts/) | Manage the live home dashboard, frame preview and encrypted snapshots | [Home display](docs/runbooks/home-display.md) |
+| [ansible](ansible/) | Provision hosts and run containers | [Bootstrap](docs/runbooks/bootstrap.md) |
+| [terraform](terraform/) | Manage DNS, storage and networking with OpenTofu | [OpenTofu](docs/runbooks/opentofu.md) |
+| [docs](docs/index.md) | Site configuration, runbooks and reference | [Architecture](docs/architecture.md) |
 
-## Tech Stack
-
-- **Configuration Management**: [Ansible](https://www.ansible.com/) (roles-based)
-- **DNS/CDN**: [OpenTofu](https://opentofu.org/) + [Cloudflare](https://www.cloudflare.com/)
-- **Container Orchestration**: [Docker](https://www.docker.com/)
-- **Networking**: [Tailscale](https://tailscale.com/) (mesh VPN)
-- **Hardware**: Raspberry Pi CM4, DeskPi Super6C cluster
+Application builds are local to each app. Building a prototype never deploys it. Home Assistant and Homebridge keep their editable settings on the host, not in this repository.
 
 ## Development
 
