@@ -1,0 +1,240 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["playwright==1.56.0", "websockets==15.0.1"]
+# ///
+"""Send the rendered Home view to the frame's built-in WebView over ADB."""
+
+import base64
+import json
+import os
+import secrets
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from http.client import HTTPConnection
+from itertools import count
+from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+from websockets.exceptions import ConnectionClosed
+from websockets.sync.client import connect
+
+ORIGIN = "http://127.0.0.1:18123"
+VIEWER = Path(__file__).with_name("frame.html").read_bytes()
+SSH = ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oExitOnForwardFailure=yes",
+       "-oConnectTimeout=5", "-L", "127.0.0.1:18123:127.0.0.1:8123", "mrugesh@192.168.1.200",
+       "echo ready; cat >/dev/null"]
+
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args], text=True, timeout=15).strip()
+
+
+def dashboard(browser, token):
+    page = browser.new_page(device_scale_factor=2, service_workers="block")
+    page.set_default_timeout(15000)
+    page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(ORIGIN + "/") else route.abort())
+
+    # HA's documented external-auth bridge, only for our top-level tunneled origin.
+    def auth(source):
+        frame = source["frame"]
+        if frame == page.main_frame and frame.url.startswith(ORIGIN + "/"):
+            return {"access_token": token, "expires_in": 1800}
+        return None
+
+    page.expose_binding("haAuth", auth)
+    page.add_init_script("""
+        if (window === window.top && location.origin === 'http://127.0.0.1:18123') {
+          window.externalApp = {async getExternalAuth(message) {
+            if (JSON.parse(message).callback === 'externalAuthSetToken') {
+              window.externalAuthSetToken(true, await window.haAuth());
+            }
+          }};
+        }
+    """)
+    page.goto(ORIGIN + "/home-dash/now?external_auth=1", wait_until="domcontentloaded")
+    page.locator("hui-tile-card").first.wait_for()
+    page.evaluate("document.fonts.ready")
+    return page
+
+
+def render(page, portrait):
+    viewport = {"width": 560, "height": 1350} if portrait else {"width": 1280, "height": 800}
+    if page.viewport_size != viewport:
+        page.set_viewport_size(viewport)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    if not page.evaluate("document.querySelector('home-assistant')?.hass?.connected"):
+        sys.exit("Home Assistant disconnected. Stopping the preview.")
+    # Crop to the saved view's cards. No profile, navigation, notifications or admin UI.
+    layout = page.locator("hui-sections-view hui-card").evaluate_all("""cards => {
+        const visible = cards.filter(c => c.offsetWidth && c.offsetHeight);
+        if (!visible.length) return null;
+        const boxes = visible.map(c => c.getBoundingClientRect());
+        const x = Math.min(...boxes.map(b => b.left)) - 12;
+        const y = Math.min(...boxes.map(b => b.top)) - 12;
+        const width = Math.max(...boxes.map(b => b.right)) - x + 12;
+        const height = Math.max(...boxes.map(b => b.bottom)) - y + 12;
+        const lights = [];
+        visible.forEach(({config, hass}, i) => {
+            if (config?.type !== 'tile' || !config.entity?.startsWith('light.') ||
+                config.tap_action?.action !== 'toggle' || config.tap_action.confirmation) return;
+            const light = hass.states[config.entity];
+            if (!['on', 'off'].includes(light?.state)) return;
+            const box = boxes[i];
+            lights.push({entity: config.entity, on: light.state === 'on',
+                name: light.attributes.friendly_name || 'Light',
+                x: (box.left - x) / width, y: (box.top - y) / height,
+                width: box.width / width, height: box.height / height});
+        });
+        return {bounds: {x, y, width, height}, lights};
+    }""")
+    if not layout or page.locator("hui-error-card").count():
+        sys.exit("Check the Home dashboard: missing or invalid cards.")
+    bounds = layout["bounds"]
+    if bounds["y"] + bounds["height"] > viewport["height"]:
+        sys.exit("Home dashboard is too tall for this orientation.")
+    image = page.screenshot(clip=bounds, type="jpeg", quality=90, animations="disabled")
+    return image, layout["lights"]
+
+
+def set_light(page, entity, was_on):
+    # The frame selects a rendered button, never an entity, service or admin-page coordinate.
+    desired = "off" if was_on else "on"
+    changed = page.evaluate("""async ([entity, desired]) => {
+        const hass = document.querySelector('home-assistant').hass;
+        const state = hass.states[entity]?.state;
+        if (!hass.connected || !['on', 'off'].includes(state)) return false;
+        if (state === desired) return true;
+        try {
+            await hass.callService('light', 'turn_' + desired, {entity_id: entity});
+            return true;
+        } catch { return false; }
+    }""", [entity, desired])
+    if not changed:
+        return False
+    try:
+        page.wait_for_function("""([entity, desired]) =>
+            document.querySelector('home-assistant').hass.states[entity]?.state === desired
+        """, arg=[entity, desired], timeout=5000)
+    except PlaywrightTimeoutError:
+        return False
+    return True
+
+
+def viewer_target(port, url):
+    # WebView Shell keeps previous pages alive. Only attach to this launch.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        client = HTTPConnection("127.0.0.1", port, timeout=3)
+        try:
+            client.request("GET", "/json/list")
+            for target in json.load(client.getresponse()):
+                if target["type"] != "page" or target["url"] != url:
+                    continue
+                surface = json.loads(target["description"])
+                if surface["attached"] and surface["visible"]:
+                    return f"ws://127.0.0.1:{port}/devtools/page/{target['id']}"
+        finally:
+            client.close()
+        time.sleep(0.25)
+    sys.exit("Frame viewer did not open. Check the built-in WebView Shell.")
+
+
+class ViewerChanged(Exception):
+    """Android rebuilt the activity or the viewer is no longer visible."""
+
+
+def drive(page, ws, url):
+    ids = count(1)
+
+    def evaluate(expression):
+        number = next(ids)
+        ws.send(json.dumps({"id": number, "method": "Runtime.evaluate", "params": {
+            "expression": f"location.href === {json.dumps(url)} && !document.hidden && ({expression})",
+            "awaitPromise": True, "returnByValue": True,
+        }}))
+        try:
+            reply = json.loads(ws.recv(timeout=13))
+        except TimeoutError as error:
+            raise ViewerChanged from error
+        value = reply.get("result", {}).get("result", {}).get("value")
+        if reply.get("id") != number or value is None or value is False:
+            raise ViewerChanged
+        return value
+
+    first = True
+    failed = False
+    while True:
+        portrait = evaluate("innerHeight > innerWidth ? 'portrait' : 'landscape'") == "portrait"
+        image, lights = render(page, portrait)
+        actions = {}
+        for light in lights:
+            action = (light.pop("entity"), light["on"])
+            # Process-local, state-specific keys survive an in-flight image refresh.
+            light["key"] = str(hash(action))
+            actions[light["key"]] = action
+        data = base64.b64encode(image).decode()
+        evaluate(f"present('{data}', {json.dumps(lights)}, {json.dumps(failed)})")
+        if first:
+            print(f"Frame decoded the dashboard image. {len(lights)} light controls.", flush=True)
+            first = False
+        sent = time.monotonic()
+        tap = evaluate("waitForTap()").get("key")
+        failed = False
+        if tap is not None:
+            failed = (time.monotonic() - sent > 15 or not isinstance(tap, str)
+                      or tap not in actions or not set_light(page, *actions[tap]))
+            print("Light change not confirmed." if failed else "Light state confirmed.", flush=True)
+
+
+def preview(page):
+    # Only the static viewer is in the address bar. Images stay in memory.
+    url = "data:text/html;base64," + base64.b64encode(VIEWER).decode() + "#" + secrets.token_hex(8)
+    adb("shell", "am start -W -a android.intent.action.VIEW "
+        "-n org.chromium.webview_shell/.WebViewBrowserActivity -d " + shlex.quote(url))
+    pid = adb("shell", "pidof", "org.chromium.webview_shell")
+    port = int(adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid))
+    try:
+        target = viewer_target(port, url)
+        while True:
+            try:
+                with connect(target, proxy=None) as ws:
+                    drive(page, ws, url)
+            except (ViewerChanged, ConnectionClosed):
+                # Rotation creates a new WebView. Never replay an old tap or attach to another URL.
+                replacement = viewer_target(port, url)
+                if replacement == target:
+                    sys.exit("The frame stopped responding. Check WebView Shell.")
+                target = replacement
+    finally:
+        subprocess.run(["adb", "forward", "--remove", f"tcp:{port}"], check=False, timeout=10)
+
+
+def main():
+    token = os.environ.pop("HASS_TOKEN", "")
+    if not token or token.startswith("op://"):
+        sys.exit("Use the named HASS_TOKEN reference with op run (see home-display.md).")
+    if "package:net.frameo.frame" not in adb("shell", "pm", "list", "packages", "frameo").splitlines():
+        sys.exit("Select an authorized Frameo frame first.")
+    with subprocess.Popen(SSH, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as tunnel, sync_playwright() as pw:
+        if tunnel.stdout.readline().strip() != b"ready":
+            sys.exit("Could not establish the Home Assistant tunnel.")
+        browser = pw.chromium.launch(channel="chrome", headless=True)
+        try:
+            preview(dashboard(browser, token))
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except subprocess.CalledProcessError:
+        sys.exit("ADB failed. Check the selected frame and its authorization.")

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Create the frame signing identity once, or sign the local launcher build."""
+
+import base64
+import fcntl
+import json
+import os
+import re
+import secrets
+import subprocess as sp
+import sys
+import tempfile
+from pathlib import Path
+
+VAULT = "1P-CLI-AND-API"
+ITEM = "Homelab-Frame-Signing"
+OUT = Path(__file__).resolve().parents[1] / "apps/frame-launcher/out"
+
+# Only the requested binary goes back over stdout, never tool prompts or logs.
+WORK = r'''set -eu
+umask 077
+exec 3>&1 >/dev/null
+work=$(mktemp -d /tmp/frame-sign.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "$work"
+export JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=2
+'''
+GENERATE = WORK + r'''
+keytool -genkeypair -keystore frame.p12 -storetype PKCS12 -alias frame \
+    -keyalg RSA -keysize 3072 -validity 36500 -dname 'CN=Homelab Frame'
+cat frame.p12 >&3
+'''
+SIGN = WORK + r'''
+tools=${ANDROID_HOME:?}/build-tools/34.0.0
+# Read exact byte counts from the pipe, leaving the password for apksigner.
+dd bs=1 count="$1" of=unsigned.apk
+package=$("$tools/aapt2" dump packagename unsigned.apk </dev/null)
+[ "$package" = net.mrugesh.homelab.frame ]
+dd bs=1 count="$2" of=frame.p12
+"$tools/apksigner" sign --ks frame.p12 --ks-type PKCS12 --ks-key-alias frame \
+    --ks-pass stdin --v4-signing-enabled false --out frame.apk unsigned.apk
+"$tools/apksigner" verify frame.apk
+cat frame.apk >&3
+'''
+
+
+def sdk(script, data, *sizes):
+    image = os.environ.get("FRAME_SDK_IMAGE")
+    command = ["sh"]
+    if image is not None:
+        if not re.fullmatch(r"(?:sha256:)?[0-9a-f]{12,64}", image):
+            sys.exit("FRAME_SDK_IMAGE must be a local Docker image ID.")
+        command = ["docker", "run", "--rm", "-i", "--pull=never", "--network", "none",
+                   "--read-only", "--tmpfs", "/tmp", "--platform", "linux/amd64",
+                   "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                   "--log-driver", "none", "--entrypoint", "sh", image]
+    return sp.check_output([*command, "-c", script, "home-frame-sign", *map(str, sizes)],
+                           input=data, stderr=sp.DEVNULL)
+
+
+def op(action, *args, data=None):
+    result = sp.check_output(["op", "--account", "my.1password.com", "--cache=false",
+                              "--debug=false", "item", action, "--vault", VAULT,
+                              "--format=json", *args], input=data, stderr=sp.DEVNULL)
+    return json.loads(result)
+
+
+def matches():
+    items = op("list", "--include-archive")
+    if not isinstance(items, list):
+        sys.exit("Cannot confirm the contents of the signing vault.")
+    return [item for item in items if item["title"].casefold() == ITEM.casefold()]
+
+
+def identity():
+    found = matches()
+    if len(found) != 1:
+        sys.exit("Frame signing identity missing or ambiguous, including archived items.")
+    # Lookup by title: an explicit item ID can retrieve even an archived item.
+    item = op("get", ITEM, "--include-archive=false", "--reveal")
+    if item["id"] != found[0]["id"] or item["title"] != ITEM or item["category"] != "PASSWORD":
+        sys.exit("Cannot confirm the active frame signing identity.")
+
+    def concealed(label):
+        field, = (f for f in item["fields"] if f.get("label") == label)
+        if field["type"] != "CONCEALED" or not field["value"]:
+            sys.exit("Invalid frame signing identity.")
+        return field["value"]
+
+    return base64.b64decode(concealed("keystore"), validate=True), concealed("password")
+
+
+def init():
+    # Serialize local initializations across checkouts, including readback.
+    lock = os.open(Path.home(), os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if matches():
+            sys.exit("Frame signing identity already exists (possibly archived); not creating another.")
+        password = secrets.token_hex(32)
+        store = sdk(GENERATE, (password + "\n").encode() * 2)
+        if not store:
+            sys.exit("No keystore generated; nothing saved.")
+        template = {"title": ITEM, "category": "PASSWORD", "fields": [
+            {"id": "password", "label": "password", "type": "CONCEALED",
+             "purpose": "PASSWORD", "value": password},
+            {"label": "keystore", "type": "CONCEALED", "value": base64.b64encode(store).decode()}
+        ]}
+        op("create", "-", data=json.dumps(template).encode())
+        if identity() != (store, password):
+            sys.exit("Cannot confirm the new signing identity in 1Password.")
+    finally:
+        os.close(lock)
+    print("Frame signing identity created and verified in 1Password.")
+
+
+def sign():
+    source = OUT / "frame-unsigned.apk"
+    if source.resolve(strict=True) != source or not source.is_file():
+        sys.exit("Expected the local unsigned frame build, not a link or special file.")
+    apk = source.read_bytes()
+    store, password = identity()
+    data = b"".join((apk, store, password.encode(), b"\n"))
+    signed = sdk(SIGN, data, len(apk), len(store))
+    with tempfile.TemporaryDirectory(dir=OUT) as work:
+        result = Path(work) / "frame.apk"
+        result.write_bytes(signed)
+        result.replace(OUT / "frame.apk")
+    print("Signed and verified apps/frame-launcher/out/frame.apk")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        if sys.argv[1:] == ["init"]:
+            init()
+        elif sys.argv[1:] == ["sign"]:
+            sign()
+        else:
+            sys.exit("Usage: home-frame-sign init | sign")
+    except (OSError, sp.CalledProcessError, ValueError, KeyError, TypeError):
+        sys.exit("Frame signing failed. Check 1Password access, the SDK and the launcher build.")

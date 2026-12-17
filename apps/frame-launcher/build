@@ -1,0 +1,25 @@
+#!/bin/sh
+# Build only. Signing and changing the device are separate operator actions.
+set -eu
+cd "$(dirname "$0")"
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+platform=$ANDROID_HOME/platforms/android-34/android.jar
+tools=$ANDROID_HOME/build-tools/34.0.0
+out=$PWD/out
+mkdir -p "$out"
+work=$(mktemp -d "$out/.build.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+"$tools/aapt2" compile --dir res -o "$work/resources.zip"
+"$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml \
+  --java "$work/generated" -o "$work/app.apk" "$work/resources.zip"
+
+package=net/mrugesh/homelab/frame
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform:$tools/core-lambda-stubs.jar" \
+  -d "$work/classes" src/"$package"/*.java "$work/generated/$package/R.java"
+jar --create --file "$work/classes.jar" -C "$work/classes" .
+"$tools/d8" --release --min-api 27 --lib "$platform" --output "$work" "$work/classes.jar"
+jar --update --file "$work/app.apk" --no-manifest -C "$work" classes.dex
+"$tools/zipalign" 4 "$work/app.apk" "$work/aligned.apk"
+mv "$work/aligned.apk" "$out/frame-unsigned.apk"
+echo 'Built out/frame-unsigned.apk'

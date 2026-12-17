@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/dawn">
+  <TextView
+      android:id="@+id/title"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_gravity="center_horizontal"
+      android:letterSpacing="-0.045"
+      android:text="Coming soon"
+      android:textColor="#ffeed4" />
+  <ImageButton
+      android:id="@+id/maintenance"
+      android:layout_width="72dp"
+      android:layout_height="72dp"
+      android:layout_gravity="top|end"
+      android:layout_margin="20dp"
+      android:background="?android:attr/selectableItemBackgroundBorderless"
+      android:contentDescription="Display settings"
+      android:src="@android:drawable/ic_menu_more"
+      android:tint="#ffeed4" />
+</FrameLayout>
