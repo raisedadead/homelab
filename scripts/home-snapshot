@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""On-demand, encrypted Home Assistant and Homebridge config snapshots."""
+
+import fcntl
+import gzip
+import json
+import os
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from time import gmtime, strftime
+
+VAULT = "1P-CLI-AND-API"
+ITEM = "Homelab-Home-Snapshot-Age"
+DEST = Path.home() / "Backups" / "homelab"
+SSH = ["ssh", "-nT", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+       "mrugesh@192.168.1.200"]
+ARCHIVE = r'''exec sudo -n tar -czf - -C "$HOME" \
+  --exclude=node_modules --exclude=__pycache__ --exclude=.cache --exclude=.npm \
+  --exclude=logs --exclude='*.log' --exclude='*.log.*' --exclude='*.log-*' \
+  --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite*' --exclude=history \
+  --exclude=backups --exclude=.backups --exclude=homeassistant/backup \
+  --exclude='*.bak' --exclude='*.backup' --exclude='config.json.*' \
+  --exclude='*.tar' --exclude='*.tar.gz' --exclude='*.tgz' --exclude=.ha_run.lock \
+  homeassistant homebridge/homebridge'''
+
+
+def op(*args, data=None):
+    return sp.check_output(["op", "--account", "my.1password.com", "--cache=false",
+                            "--debug=false", *args], input=data, stderr=sp.DEVNULL)
+
+
+def identity():
+    return op("read", f"op://{VAULT}/{ITEM}/password").strip()
+
+
+def init():
+    # Serialize local initializations. A failed lookup is never permission to create.
+    lock = os.open(DEST, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        items = json.loads(op("item", "list", "--vault", VAULT, "--include-archive", "--format=json"))
+        if any(item["title"].casefold() == ITEM.casefold() for item in items):
+            sys.exit("Snapshot identity already exists (possibly archived); not creating another.")
+        generated = sp.check_output(["age-keygen"], stderr=sp.DEVNULL)
+        key, = (line for line in generated.splitlines() if line.startswith(b"AGE-SECRET-KEY-"))
+        template = {"title": ITEM, "category": "PASSWORD", "fields": [
+            {"id": "password", "label": "password", "type": "CONCEALED",
+             "purpose": "PASSWORD", "value": key.decode()}
+        ]}
+        op("item", "create", "--vault", VAULT, "-", data=json.dumps(template).encode())
+        if identity() != key:
+            sys.exit("Cannot confirm the new identity in 1Password.")
+    finally:
+        os.close(lock)
+
+
+def verify(path, key):
+    required = {"homeassistant/configuration.yaml", "homeassistant/automations.yaml",
+                "homeassistant/scenes.yaml", "homeassistant/scripts.yaml",
+                "homeassistant/.storage/auth", "homeassistant/.storage/core.config_entries",
+                "homeassistant/.storage/core.device_registry", "homeassistant/.storage/core.entity_registry",
+                "homebridge/homebridge/config.json"}
+    accessories = paired = False
+    with sp.Popen(["age", "-d", "-i", "-", path], stdin=sp.PIPE, stdout=sp.PIPE,
+                  stderr=sp.DEVNULL) as age:
+        age.stdin.write(key + b"\n")
+        age.stdin.close()
+        with gzip.GzipFile(fileobj=age.stdout, mode="rb") as stream:
+            with tarfile.open(fileobj=stream, mode="r|") as archive:
+                for member in archive:
+                    name = member.name
+                    if member.isdir() and name == "homebridge/homebridge/accessories":
+                        accessories = True
+                    if member.isfile():
+                        if member.size or name.endswith(".yaml"):
+                            required.discard(name)
+                        if name.startswith("homebridge/homebridge/persist/AccessoryInfo.") and name.endswith(".json") and member.size:
+                            paired = True
+                        # A fresh HA install may not have a saved dashboard yet.
+                        if name.startswith("homeassistant/.storage/lovelace") and not member.size:
+                            sys.exit("Empty dashboard data in snapshot.")
+            # tar stops at its end marker. Consume the gzip trailer and final age tag.
+            while stream.read(65536):
+                pass
+        if age.wait() or required or not paired or not accessories:
+            sys.exit("Snapshot failed authentication or is missing required state.")
+
+
+def snapshot():
+    key = identity()
+    recipient = sp.check_output(["age-keygen", "-y"], input=key + b"\n", stderr=sp.DEVNULL).strip()
+    stamp = strftime("%Y%m%dT%H%M%SZ", gmtime())
+    path = DEST / f"home-{stamp}.tar.gz.age"
+    with tempfile.NamedTemporaryFile(dir=DEST) as encrypted:
+        with sp.Popen([*SSH, ARCHIVE], stdout=sp.PIPE, stderr=sp.DEVNULL) as ssh:
+            sp.run(["age", "-r", recipient], check=True, stdin=ssh.stdout,
+                   stdout=encrypted, stderr=sp.DEVNULL)
+            if ssh.wait():
+                sys.exit("SSH or remote tar failed; snapshot discarded.")
+        verify(encrypted.name, key)
+        os.link(encrypted.name, path)  # Publish only a verified file, never overwrite.
+    print(path)
+
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:2] == ["verify"] and len(sys.argv) == 3:
+        verify(Path(sys.argv[2]).resolve(strict=True), identity())
+        print("Snapshot verified.")
+        return
+    if sys.argv[1:] not in (["init"], ["snapshot"]):
+        sys.exit("Usage: home-snapshot init | snapshot | verify FILE")
+    if DEST.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
+        sys.exit("Backup directory must be outside the repository.")
+    DEST.mkdir(parents=True, exist_ok=True)
+    if sys.argv[1] == "init":
+        init()
+    else:
+        snapshot()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, sp.CalledProcessError, tarfile.TarError, EOFError, ValueError):
+        sys.exit("Snapshot operation failed. Check the tools, 1Password access, and archive.")

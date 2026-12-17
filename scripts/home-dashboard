@@ -1,0 +1,201 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["websockets==15.0.1"]
+# ///
+"""Seed a native dashboard once. Later edits start from the current UI version."""
+
+import argparse
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from contextlib import contextmanager
+from itertools import count
+
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import unix_connect
+
+PATH = "home-dash"
+SSH = ["ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=5",
+       "-W", "127.0.0.1:8123", "mrugesh@192.168.1.200"]
+
+
+@contextmanager
+def api():
+    token = os.environ.pop("HASS_TOKEN", "")
+    if not token or token.startswith("op://"):
+        sys.exit("Run with the named HASS_TOKEN reference through op run (see the runbook).")
+
+    # SSH carries the entire WebSocket. No listening port or token in argv.
+    local, remote = socket.socketpair()
+    with local, remote, subprocess.Popen(SSH, stdin=remote, stdout=remote):
+        remote.close()
+        with unix_connect(uri="ws://localhost:8123/api/websocket", sock=local) as ws:
+            def receive():
+                return json.loads(ws.recv(timeout=15))
+
+            if receive()["type"] != "auth_required":
+                sys.exit("Unexpected Home Assistant handshake.")
+            ws.send(json.dumps({"type": "auth", "access_token": token}))
+            if receive()["type"] != "auth_ok":
+                sys.exit("Home Assistant rejected authentication.")
+
+            ids = count(1)
+
+            def request(command, **params):
+                number = next(ids)
+                ws.send(json.dumps({"id": number, "type": command, **params}))
+                reply = receive()
+                if reply.get("id") != number or not reply.get("success"):
+                    code = reply.get("error", {}).get("code", "unexpected response")
+                    sys.exit(f"Home Assistant: {command} failed ({code}).")
+                return reply["result"]
+
+            yield request
+
+
+def tile(entity, name):
+    action = "toggle" if entity.startswith("light.") else "none"
+    return {
+        "type": "tile", "entity": entity, "name": name, "state_content": "state",
+        "tap_action": {"action": action}, "icon_tap_action": {"action": action},
+    }
+
+
+def dashboard(request):
+    areas = {a["area_id"]: a["name"] for a in request("config/area_registry/list")}
+    devices = {d["id"]: d["area_id"] for d in request("config/device_registry/list")}
+    states = {s["entity_id"]: s["attributes"] for s in request("get_states")}
+    lights = defaultdict(list)
+    speakers = []
+    weather = []
+    for entry in request("config/entity_registry/list"):
+        entity = entry["entity_id"]
+        if entry["hidden_by"] or entry["disabled_by"] or entity not in states:
+            continue
+        domain = entity.split(".")[0]
+        attrs = states[entity]
+        name = attrs.get("friendly_name", entity)
+        if domain == "weather" and entry["platform"] == "met":
+            weather.append(entity)
+        elif domain == "media_player" and attrs.get("device_class") == "speaker":
+            speakers.append(tile(entity, name))
+        elif domain == "light":
+            area = areas.get(entry["area_id"] or devices.get(entry["device_id"]))
+            if area:
+                lights[area].append(tile(entity, name))
+
+    if not lights or len(weather) != 1:
+        sys.exit("Expected assigned lights and one enabled Met weather entity. Nothing created.")
+    today = [
+        {"type": "clock", "clock_size": "medium", "date_format": "long",
+         "grid_options": {"columns": 12}},
+        {"type": "weather-forecast", "entity": weather[0], "name": "Outside",
+         "show_forecast": True, "forecast_type": "daily", "tap_action": {"action": "none"}},
+    ]
+    if speakers:
+        today.append({"type": "heading", "heading": "Speakers", "icon": "mdi:speaker"})
+        today.extend(sorted(speakers, key=lambda card: card["name"]))
+
+    # Share a heading for single-light rooms; keep their room in the tile name.
+    rooms, singles = [], []
+    for area, cards in sorted(lights.items()):
+        if len(cards) == 1:
+            singles.extend(cards)
+            continue
+        rooms.append({"type": "heading", "heading": area, "icon": "mdi:lightbulb-group-outline"})
+        for card in sorted(cards, key=lambda card: card["name"]):
+            card["name"] = card["name"].removeprefix(area + " ")
+            rooms.append(card)
+    if singles:
+        rooms.append({"type": "heading", "heading": "Other lights" if rooms else "Lights",
+                      "icon": "mdi:lightbulb-outline"})
+        rooms.extend(singles)
+    home = {
+        "type": "sections", "title": "Home", "path": "now", "max_columns": 2,
+        "sections": [{"type": "grid", "cards": today}, {"type": "grid", "cards": rooms}],
+    }
+    return {"views": [home]}
+
+
+def revision(config):
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def summary(config):
+    counts = Counter(card.get("entity", "").partition(".")[0]
+                     for view in config.get("views", []) for section in view.get("sections", [])
+                     for card in section.get("cards", []) if "entity" in card)
+    print(f"/{PATH}  revision={revision(config)}  views={len(config.get('views', []))}  "
+          f"lights={counts['light']}  weather={counts['weather']}  media={counts['media_player']}")
+
+
+def run(args, request):
+    def current():
+        return request("lovelace/config", url_path=PATH)
+
+    match = next((item for item in request("lovelace/dashboards/list")
+                  if item.get("url_path") == PATH), None)
+    if match is None:
+        if args.command != "seed":
+            sys.exit(f"/{PATH} does not exist. Run seed first.")
+        desired = dashboard(request)
+        request("lovelace/dashboards/create", url_path=PATH, mode="storage", title="Home",
+                icon="mdi:home-outline", require_admin=False, show_in_sidebar=True)
+    else:
+        if match["mode"] != "storage":
+            sys.exit(f"/{PATH} already exists outside storage mode. Not touching it.")
+        config = current()
+        if args.command == "show":
+            if sys.stdout.isatty():
+                sys.exit("Private dashboard: pipe show directly into a filter.")
+            json.dump(config, sys.stdout)
+            return
+        if args.command != "edit":
+            if args.command == "seed":
+                print("Already exists; kept the saved UI configuration.")
+            summary(config)
+            return
+        if revision(config) != args.revision:
+            sys.exit("Dashboard changed. Review the latest revision before editing.")
+        # Filter the live config in memory; don't leave an export or error dump on disk.
+        result = subprocess.run(["jq", "-c", args.filter], input=json.dumps(config), check=False,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            desired = json.loads(result.stdout)
+        except ValueError:
+            sys.exit("Expected one dashboard from the jq filter.")
+        if result.returncode or not isinstance(desired, dict) or not isinstance(desired.get("views"), list) or not desired["views"]:
+            sys.exit("Filter failed or returned no views. Nothing saved.")
+        if desired == config:
+            summary(config)
+            return
+        if current() != config:
+            sys.exit("Concurrent UI change. Nothing saved.")
+
+    request("lovelace/config/save", url_path=PATH, config=desired)
+    saved = current()
+    if saved != desired:
+        sys.exit("Saved dashboard differs from request. Review in Home Assistant before retrying.")
+    summary(saved)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("seed", help="create Home only when absent")
+    commands.add_parser("status", help="show revision and summary, not names or IDs")
+    commands.add_parser("show", help="pipe private dashboard JSON to a trusted local filter")
+    edit = commands.add_parser("edit", help="apply a jq filter to a reviewed revision")
+    edit.add_argument("revision")
+    edit.add_argument("filter", help="jq expression without private literals")
+    args = parser.parse_args()
+    try:
+        with api() as request:
+            run(args, request)
+    except (OSError, WebSocketException) as error:
+        sys.exit(f"Home Assistant connection failed ({type(error).__name__}). Check status before retrying.")
