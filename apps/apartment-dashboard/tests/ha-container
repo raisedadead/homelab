@@ -1,0 +1,74 @@
+#!/bin/sh
+# Exercise the real registry and subscribe_entities protocol without host ports,
+# saved configuration, credentials, an image pull, or access to a household.
+set -eu
+cd "$(dirname "$0")/.."
+image=$(docker image inspect homeassistant/home-assistant:2026.12.2 --format '{{.Id}}')
+docker run --rm --pull=never --network=none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,nodev,nosuid --tmpfs /config:rw,nodev,nosuid \
+  --mount "type=bind,source=$PWD/scripts/ha_feed.py,target=/test/ha_feed.py,readonly" \
+  -e HOME=/config -w /test --entrypoint python -i "$image" -B - <<'PY'
+import asyncio
+import logging
+import signal
+from homeassistant import bootstrap, config_entries, core, loader, setup
+from homeassistant.auth.const import GROUP_ID_USER
+from homeassistant.components.config import area_registry, device_registry, entity_registry as entity_api
+from homeassistant.helpers import entity_registry
+from websockets.sync.client import connect
+from ha_feed import snapshots
+
+async def main():
+    hass = core.HomeAssistant('/config')
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    # Load only core, HTTP and the registry WebSocket handlers. The normal UI
+    # bootstrap also starts network discovery and the marketplace.
+    config = {'http': {'server_host': ['127.0.0.1']}, 'websocket_api': {}}
+    hass.config_entries = config_entries.ConfigEntries(hass, config)
+    assert await bootstrap.async_load_base_functionality(hass)
+    await bootstrap.async_process_ha_core_config(hass, {'time_zone': 'UTC', 'unit_system': 'metric'})
+    for component in ('homeassistant', 'http', 'websocket_api'):
+        assert await setup.async_setup_component(hass, component, config)
+    for section in (area_registry, device_registry, entity_api):
+        assert section.async_setup(hass)
+    await hass.async_start()
+    try:
+        registry = entity_registry.async_get(hass)
+        def lamp(name):
+            return registry.async_get_or_create('light', 'demo', name, suggested_object_id=name,
+                                                original_name=name).entity_id
+        first = lamp('rehearsal')
+        hass.states.async_set(first, 'on', {'brightness': 204})
+        user = await hass.auth.async_create_system_user('Rehearsal', group_ids=[GROUP_ID_USER])
+        refresh = await hass.auth.async_create_refresh_token(user)
+        token = hass.auth.async_create_access_token(refresh)
+
+        def check():
+            def stream():
+                return connect('ws://127.0.0.1:8123/api/websocket', proxy=None, close_timeout=1)
+            with stream() as ws:
+                feed = snapshots(ws, token)
+                roster, readings = next(feed)
+                assert len(readings) == 1 and readings[0]['brightness'] == 80
+                key = readings[0]['id']
+                assert key == roster.devices[0]['id'] and key != first
+                hass.loop.call_soon_threadsafe(hass.states.async_set, first, 'unavailable')
+                assert next(feed)[1] == [{'id': key, 'availability': 'unavailable'}]
+            async def change():
+                hass.states.async_set(lamp('unlisted'), 'on')
+                hass.states.async_set(first, 'off')
+            asyncio.run_coroutine_threadsafe(change(), hass.loop).result(timeout=5)
+            with stream() as ws:
+                _, fresh = next(snapshots(ws, token, roster))
+                assert len(fresh) == 1 and fresh[0]['id'] == key and fresh[0]['on'] is False
+
+        await hass.async_add_executor_job(check)
+        print('PASS: real HA registry, initial snapshot, unavailable delta, fixed roster on reconnect')
+    finally:
+        await hass.async_stop()
+
+logging.basicConfig(level=logging.ERROR)
+signal.alarm(30)  # A quiet subscription otherwise waits indefinitely for a delta.
+asyncio.run(main())
+PY
