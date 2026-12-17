@@ -2,6 +2,12 @@
 
 The studio and apartment previews use **synthetic** devices. Neither connects to a home or runs on the frame. The separate [Mac monitor](../../docs/runbooks/home-display.md#read-only-mac-monitor) shows live readings only when started explicitly.
 
+## Read-only display rehearsal
+
+With the local dependencies below installed, run `make display-preview` in this directory and open [the display](http://127.0.0.1:4174/). Choose a room, then a light. The readings change automatically. **Preview** means fictional data: no sign-in, device commands, Home Assistant connection or frame required. Stop with Ctrl-C. This is separate from the interactive design studio.
+
+For an optional protocol check, `tests/ha-container` uses the locally cached `homeassistant/home-assistant:2026.12.2` image. It runs Home Assistant with temporary storage, invented lights, no external network and no published ports. It checks the subscription API, not sidebar embedding or the physical frame.
+
 ## Run on macOS
 
 Use Python 3.13 via uv, Node 26 with npm, GNU Make and Google Chrome. To test with another installed Chromium browser, set `CHROMIUM_EXECUTABLE` to its executable path. From the repository root:
@@ -36,6 +42,7 @@ Use **More** (•••) for appearance. Tap the color circle next to brightness
 | Mesh optimization and validation | `scripts/asset.mjs` | `make assets` |
 | Entity actions, lighting presets and zone | `config/bindings.yaml`, `scripts/card.py` | `make dashboard` |
 | Local controls and themes | `preview/` | `make test` |
+| Read-only browser and fictional feed | `display/`, `scripts/display_preview.py` | `node tests/read-only.mjs` and `.venv/bin/python -m unittest discover -s tests -p test_display_preview.py` |
 
 `make build` runs all stages, including Playwright in installed Chrome. Inspect `output/preview/` for screenshots and the dimensioned plan, `output/validation.json` for hashes and checks, and `output/khronos.json` for glTF diagnostics. Desktop results are not Frameo performance measurements.
 

@@ -1,4 +1,4 @@
-.PHONY: build setup model assets dashboard validate test preview
+.PHONY: build setup model assets dashboard validate test preview display-preview
 
 build: test
 
@@ -26,6 +26,12 @@ test: validate
 	.venv/bin/python -m unittest discover -s tests
 	node tests/preview.mjs
 	node tests/monitor.mjs
+	node tests/compare.mjs
+	node tests/display.mjs
+	node tests/read-only.mjs
+
+display-preview:
+	.venv/bin/python -B -m scripts.display_preview
 
 preview:
 	node scripts/serve.mjs
