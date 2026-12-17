@@ -78,6 +78,8 @@ For the first installation only, create the signing identity with `scripts/home-
 
 The app shows **Coming soon** without network access. The top-right button returns to recovery. Choosing **Open Frameo** opens the stock app once; it does not change the default.
 
+In launcher builds from 0.5, **Brightness** adjusts the screen independently of the lights. The slider and **Use system brightness** are saved on the frame. **Auto** dims from 22:00 to 07:00 by default and blanks the screen after 90 seconds of inactivity during those hours. Adjust the times or turn quiet hours off locally. **Normal** and **Dim** override the schedule until you select **Auto** again. **Sleep** shows black at minimum brightness; it does not power off the LCD. Tap once to wake dimly, then use **Recovery** for the original menu.
+
 Before changing Home, check **Open Frameo** and **Home app**. Leave Frameo enabled. Choose **Allow Home selection** and confirm, then tap **Home app → Home display**. Android may clear the old default as soon as the new option appears. Finish the selection before powering down.
 
 When Home display starts as Home, tap **Stay in recovery** within three seconds to skip the viewer. To go back permanently, choose **Withdraw from Home** and confirm. Check that **Home app** is Frameo before uninstalling anything. Wait at least 30 seconds after changing the default before shutting down.
