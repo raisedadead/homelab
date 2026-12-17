@@ -14,6 +14,12 @@ make preview
 
 Open [the frame preview](http://127.0.0.1:4173/frame) for the full landscape screen, [WebView](http://127.0.0.1:4173/frame?webview) for the space below the browser toolbar, or [the studio](http://127.0.0.1:4173/) for your current window. Try Read, Relax and Movie. Refresh to pick up edits in `preview/` and reset the simulated devices. Stop with Ctrl-C.
 
+[Home display](http://127.0.0.1:4173/display) opens the illustrated overview. Select a room to control it on the floor plan. Tap the clock to return, or wait 90 seconds. The sliders icon on the overview opens the fictional scenarios. All readings, including the time, are simulated.
+
+To freeze the mock, run `node scripts/display-reference.mjs capture design/<new-name>`. Run `node scripts/display-reference.mjs check design/<name>` with the same browser and system fonts to compare every pixel. Differences appear under `output/preview/diff-*.png`. References stay local; capture refuses to overwrite them.
+
+[Compare concepts](http://127.0.0.1:4173/compare) switches between Atlas (map), Switchboard (controls) and Daylight (overview) with keys 1–3. All three share one fictional home in memory. **Demo** lets you disconnect the feed, deny camera access, empty lists or reset the household. No changes leave the page.
+
 The first build installs locked dependencies locally and fetches two checksum-pinned [Hollako v2.12.4](https://github.com/Hollako/Home-Assistant-3D-Floorplan/releases/tag/v2.12.4) files. The preview serves only the required files on loopback. No CDN, account, Blender install or HA token is needed.
 
 [Apartment mock](http://127.0.0.1:4173/frame?apartment) · [Responsive](http://127.0.0.1:4173/apartment). Tap a bulb to show that room’s controls, or tap the room itself to zoom. Drag to rotate. The four preset buttons in the side panel affect the selected room; **Scenes** affects all lights. Rooms, device placements, playback and light states are fictional. Refresh to reset. This view is separate from the studio and is not part of the Home Assistant YAML.

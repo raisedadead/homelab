@@ -1,0 +1,294 @@
+/* Hallmark · shape: app screen · theme: custom · idea: the clock rises over a mountain lake · vibe: last light at the shore · modes: light+dark · posture: atmospheric · signature: moonlit room controls · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E4 S4 R5 V4 · weakest: E, keep the disc round as the shoreline adapts to the frame */
+:root[data-scheme="daylight"] {
+  --bg: #111c22;
+  --ink: #fff3e0;
+  --muted: #c5cacf;
+  --panel: #202e35;
+  --line: #45525a;
+  --accent: #ffd39c;
+  --on-accent: #2f2218;
+  --dl-face: "Avenir Next", system-ui, sans-serif;
+  --dl-sky: #162535;
+  --dl-air: #304054;
+  --dl-sunset: #ffa771;
+  --dl-mist: #a5655d;
+  --dl-light: #ffedc4;
+  --dl-far: #b57667;
+  --dl-haze: #c3846b;
+  --dl-ridge: #985e59;
+  --dl-fold: #674750;
+  --dl-shore: #423748;
+  --dl-forest: #222635;
+  --dl-window: #ffc572;
+  --dl-reflection: #d38a71;
+  --dl-deep: #303647;
+  --dl-hover: rgb(255 244 221 / 10%);
+  --dl-ring: rgb(255 244 221 / 32%);
+}
+
+:root[data-scheme="daylight"][data-theme="day"] {
+  --bg: #f6edda;
+  --ink: #162f30;
+  --muted: #405855;
+  --panel: #fff9ed;
+  --line: #c9c5b2;
+  --accent: #824020;
+  --on-accent: #fff7e7;
+  --dl-sky: #c7dfdd;
+  --dl-air: #f8edd1;
+  --dl-sunset: #ffd28b;
+  --dl-mist: #ffe7b8;
+  --dl-light: #fffce6;
+  --dl-far: #d7aa76;
+  --dl-haze: #edc590;
+  --dl-ridge: #bd9268;
+  --dl-fold: #919272;
+  --dl-shore: #667b67;
+  --dl-forest: #345653;
+  --dl-window: #ffe1a9;
+  --dl-reflection: #e1be86;
+  --dl-deep: #90aba5;
+  --dl-hover: rgb(22 47 48 / 8%);
+  --dl-ring: rgb(22 47 48 / 34%);
+}
+
+.daylight {
+  --dl-gutter: max(5.6vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  --dl-type: clamp(1rem, 1.32vw, 1.625rem);
+  --dl-gap: clamp(8px, .85vw, 16px);
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-height: var(--screen);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--dl-type);
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.daylight .dl-bounds {
+  position: relative;
+  width: min(calc(100% - 2 * var(--dl-gutter)), 108rem);
+  margin-inline: auto;
+}
+
+.daylight .dl-sky {
+  position: relative;
+  background: var(--dl-sky);
+  padding-block: max(env(safe-area-inset-top), clamp(16px, 3.8dvh, 56px)) min(15vw, 15dvh);
+}
+
+.daylight .dl-landscape {
+  position: absolute;
+  inset: auto 0 0;
+  height: 100%;
+  overflow: clip;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 48% 68% at 75% 79%, var(--dl-sunset) 12%, var(--dl-mist) 49%, transparent 100%),
+    linear-gradient(var(--dl-sky) 6%, var(--dl-air) 72%);
+}
+
+.daylight .dl-lake,
+.daylight .dl-disc {
+  position: absolute;
+  display: block;
+}
+
+.daylight .dl-lake {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.daylight .dl-disc {
+  width: min(10%, 19dvh);
+  top: 43%;
+  left: 75%;
+  transform: translate(-50%, -50%);
+}
+
+[data-theme="day"] .daylight .dl-disc { top: 38%; }
+[data-theme="day"] .daylight .dl-night,
+[data-theme="night"] .daylight .dl-day { display: none; }
+
+.daylight button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55em;
+  border-radius: 14px;
+  text-align: start;
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.daylight button:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.daylight .dl-tools {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2.25vw, 44px);
+}
+
+.daylight .dl-tools button { min-height: clamp(48px, 6.5dvh, 72px); }
+.daylight .dl-tools [data-open="calendar"] {
+  font-size: 1.3em;
+  margin-inline-end: auto;
+}
+
+.daylight .dl-schedule {
+  border-inline-start: 1px solid var(--dl-ring);
+  padding-inline-start: 1em;
+  margin-inline-start: .32em;
+  color: var(--muted);
+  font-size: .78em;
+}
+
+.daylight .dl-count { color: var(--accent); }
+.daylight .dl-tools [data-theme-toggle] {
+  width: clamp(48px, 6.5dvh, 72px);
+  border: 1px solid var(--dl-ring);
+  border-radius: 50%;
+}
+
+.daylight time {
+  display: block;
+  pointer-events: none;
+  margin-block: clamp(12px, 2.7dvh, 36px) .035em;
+  margin-inline-start: -.078em;
+  font-family: var(--dl-face);
+  font-size: min(20vw, calc(var(--screen) * .37), 25rem);
+  letter-spacing: -.061em;
+  line-height: .95;
+  font-weight: 300;
+}
+
+.daylight .dl-weather {
+  gap: .64em;
+  font-size: clamp(1.25rem, 1.95vw, 2.5rem);
+}
+
+.daylight .dl-weather > svg { font-size: 2.15em; }
+.daylight .dl-temp {
+  font-family: var(--dl-face);
+  letter-spacing: -.045em;
+  line-height: 1.08;
+  font-size: 2.55em;
+}
+
+.daylight .dl-range,
+.daylight .dl-state {
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  gap: .42em;
+  margin-top: .25em;
+  font-size: max(14px, .8em);
+}
+
+.daylight .dl-range {
+  gap: .85em;
+  font-size: max(1rem, .66em);
+}
+
+.daylight .dl-home,
+.daylight .dl-rooms,
+.daylight .dl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dl-gap);
+}
+
+.daylight .dl-home {
+  gap: clamp(28px, 4vw, 80px);
+  padding-block: clamp(12px, 2.5dvh, 32px) clamp(16px, 3.4dvh, 44px);
+}
+
+.daylight .dl-home button {
+  min-height: max(60px, 3.25em);
+  gap: .7em;
+  font-weight: 500;
+}
+
+.daylight .dl-rooms { flex: 1; }
+.daylight .dl-state { font-weight: 400; }
+.daylight .dl-alert,
+.daylight .dl-state svg { color: var(--accent); }
+.daylight .dl-state svg { font-size: 1.08em; }
+.daylight .dl-home button > svg { font-size: 1.5em; }
+.daylight .dl-actions { gap: clamp(20px, 2.5vw, 48px); }
+.daylight .dl-actions [data-open="rooms"] {
+  padding-inline: 1.15em;
+  border-radius: 1.1em;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .daylight button:not([data-open="rooms"]):hover { background: var(--dl-hover); }
+  .daylight [data-open="rooms"]:hover { opacity: .88; }
+}
+
+@media (max-width: 68rem) {
+  .daylight { --dl-gutter: max(3vw, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .daylight .dl-home { gap: 2vw; }
+  .daylight .dl-home button { gap: .45em; }
+  .daylight .dl-actions [data-open="rooms"] { padding-inline: .8em; }
+  .daylight .dl-tools { gap: 1.5vw; }
+}
+
+@media (max-width: 60rem) {
+  .daylight .dl-home {
+    flex-direction: column;
+    gap: var(--dl-gap);
+    padding-block: 8px 16px;
+  }
+  .daylight .dl-rooms { width: 100%; }
+  .daylight .dl-actions { gap: 8vw; }
+  .daylight .dl-actions button { min-height: 52px; }
+  .daylight .dl-label { display: none; }
+}
+
+@media (max-aspect-ratio: 6/5), (max-width: 40rem) {
+  .daylight .dl-sky { padding-bottom: min(50vw, 25dvh); }
+  .daylight .dl-landscape { height: min(95vw, 65%, 32dvh); }
+  .daylight .dl-lake { width: 150%; left: -37.5%; }
+  .daylight .dl-disc { width: 16%; }
+  .daylight time {
+    font-size: min(32vw, calc(var(--screen) * .29), 21rem);
+    margin-block: clamp(16px, 5dvh, 72px) .14em;
+  }
+  .daylight .dl-weather { font-size: clamp(1.125rem, 3vw, 2rem); }
+}
+
+@media (max-width: 40rem) {
+  .daylight { --dl-gutter: max(4vw, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .daylight .dl-sky { padding-top: max(env(safe-area-inset-top), 16px); }
+  .daylight .dl-tools { gap: 0; }
+  .daylight .dl-tools button { gap: .2em; }
+  .daylight .dl-tools [data-open="calendar"] {
+    display: grid;
+    font-size: 1em;
+    justify-items: start;
+  }
+  .daylight [data-open="calendar"] svg { display: none; }
+  .daylight .dl-schedule { border: 0; margin: 0; padding: 0; font-size: .875em; }
+  .daylight .dl-rooms {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px var(--dl-gap);
+  }
+  .daylight .dl-home button { justify-content: start; }
+  .daylight .dl-actions { width: 100%; justify-content: space-around; gap: var(--dl-gap); }
+  .daylight .dl-home button > svg { font-size: 1.28em; }
+  .daylight .dl-weather { gap: .46em; }
+  .daylight .dl-weather > svg { font-size: 1.85em; }
+}

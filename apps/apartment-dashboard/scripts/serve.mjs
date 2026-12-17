@@ -10,6 +10,8 @@ const files = new Map([
   ['/frame', 'preview/frame.html'],
   ['/frame.js', 'preview/frame.js'],
   ['/apartment', 'preview/apartment.html'],
+  ['/compare', 'preview/compare/index.html'],
+  ['/display', 'preview/compare/display.html'],
   ['/controls.js', 'preview/controls.js'],
   ['/light-color.js', 'preview/light-color.js'],
   ['/snapshots.js', 'preview/snapshots.js'],
@@ -20,6 +22,14 @@ const files = new Map([
 
 for (const name of ['apartment.css', 'apartment.js', 'diorama.js', 'shell.js', 'day-rooms.js', 'night-rooms.js']) {
   files.set('/' + name, 'preview/' + name);
+}
+
+for (const name of [
+  'demo.js', 'ui.js', 'lake.js', 'details.js', 'compare.js', 'tokens.css', 'compare.css', 'picker.css',
+  'home.js', 'display.js', 'display.css',
+  'atlas.js', 'atlas.css', 'switchboard.js', 'switchboard.css', 'daylight.js', 'daylight.css',
+]) {
+  files.set(`/compare/${name}`, `preview/compare/${name}`);
 }
 
 for (const name of ['card.json', 'measurements.svg', 'Home-Assistant-3D-Floorplan.js', 'three.bundle.min.js']) {
@@ -67,4 +77,6 @@ if (import.meta.main) {
   console.log(`Synthetic dashboard: ${url}/`);
   console.log(`Frame: ${url}/frame\nWebView: ${url}/frame?webview`);
   console.log(`Apartment mock: ${url}/frame?apartment`);
+  console.log(`Compare concepts: ${url}/compare`);
+  console.log(`Home display: ${url}/display`);
 }
