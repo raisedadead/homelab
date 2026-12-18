@@ -1,0 +1,22 @@
+---
+# One disposable client, no recursive DNS or path to the real dashboard.
+lan:
+  mode: pilot
+  zone: lan.example.test
+  host: home
+  address: 172.29.74.2
+  legacy: home.example.test
+  clients:
+    restricted: [172.29.74.33/32]
+    household: []
+    admin: []
+  forwarders: []
+  services:
+    - label: trial
+      access: display
+      backend: unix//run/lan/trial.sock
+      health: /
+      owner: infrastructure
+      egress: []
+      backup: stateless
+      recovery: redeploy-stateless

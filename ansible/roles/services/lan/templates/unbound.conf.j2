@@ -48,9 +48,14 @@ view:
     local-zone: "{{ lan.legacy }}." static
     local-data: "{{ lan.legacy }}. 60 IN A {{ lan.address }}"
 
+{% if lan.mode == 'household' %}
 forward-zone:
     name: "."
     forward-first: no
 {% for address in lan.forwarders %}
     forward-addr: {{ address }}
 {% endfor %}
+{% else %}
+    # Never recurse, including via root hints when no forwarders are set.
+    local-zone: "." refuse
+{% endif %}

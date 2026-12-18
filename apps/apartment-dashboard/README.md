@@ -43,7 +43,7 @@ For an interactive private review, add `--interactive --profiles PROFILES`. Use 
 
 ### Rehearse LAN access
 
-From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. It uses the Ansible virtualenv, local Unbound and `dig`, and the cached Docker images pinned in [the LAN tests](../../ansible/tests/lan/). It does not publish ports, change your resolver or issue public certificates.
+From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. The one-client test runs DNS and HTTPS on the same isolated address, with no upstream resolver or real dashboard. The lab uses the Ansible virtualenv, local Unbound and `dig`, and the cached Docker images pinned in [the LAN tests](../../ansible/tests/lan/). It does not publish ports, change your resolver or issue public certificates.
 
 With the pinned Python Alpine image cached locally and `WHEEL` set to the absolute path of the locked `websockets` 15.0.1 pure Python wheel, run these from the repository root:
 
@@ -53,6 +53,8 @@ ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$WHEEL"
 ```
 
 The first command pairs a client through Caddy to a [network-isolated gateway](gateway/compose.yaml) and a fictional Home Assistant socket. The second checks image updates and rollback with a disposable viewer database. Caddy holds the TLS key. Only the gateway mounts the token and the separate [host relay](gateway/display-ha.socket) to local Home Assistant. Neither test installs that relay.
+
+The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMESYNC_UID` to its verified numeric owner on the target host, not a value copied from the lab. Missing or untrusted markers block startup.
 
 ### Stage and roll back the viewer
 

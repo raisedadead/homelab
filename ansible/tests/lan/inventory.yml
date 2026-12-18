@@ -1,6 +1,7 @@
 ---
 # Disposable LAN only. No public DNS records or household hosts.
 lan:
+  mode: household
   zone: lan.example.test
   host: home
   address: 172.29.71.2

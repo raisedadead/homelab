@@ -51,6 +51,23 @@ class LANInventory(unittest.TestCase):
             render(self.input, self.output)
         self.assertFalse(self.output.exists())
 
+    def test_pilot_cannot_expand_to_extra_clients_or_targets(self):
+        original = yaml.safe_load((HERE / 'pilot-inventory.yml').read_bytes())['lan']
+        for key, value in [('mode', 'household'), ('forwarders', ['172.29.74.3']),
+                           ('services', original['services'] * 2)]:
+            with self.subTest(key=key):
+                self.reject(original | {key: value})
+        for group, addresses in [('restricted', []), ('restricted', ['172.29.74.0/24']),
+                                 ('restricted', ['172.29.74.2/32']),
+                                 ('restricted', ['172.29.74.33/32', '172.29.74.34/32']),
+                                 ('household', ['172.29.74.34/32']), ('admin', ['172.29.74.34/32'])]:
+            with self.subTest(group=group, addresses=addresses):
+                self.reject(original | {'clients': original['clients'] | {group: addresses}})
+        for key, value in [('access', 'admin'), ('backend', 'http://172.29.72.4:8080'),
+                           ('label', 'display'), ('egress', ['homeassistant']), ('backup', 'snapshot')]:
+            with self.subTest(key=key):
+                self.reject(original | {'services': [original['services'][0] | {key: value}]})
+
     def test_repeated_key_cannot_change_admin_to_public_display(self):
         self.input.write_text(self.inventory.replace('access: admin', 'access: admin\n      access: display'))
         with self.assertRaisesRegex(ValueError, 'Repeated'):

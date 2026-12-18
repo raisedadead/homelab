@@ -44,7 +44,9 @@ def ipv4(value):
 
 
 def validate(lan):
-    fields(lan, 'zone', 'host', 'address', 'legacy', 'clients', 'forwarders', 'services')
+    fields(lan, 'mode', 'zone', 'host', 'address', 'legacy', 'clients', 'forwarders', 'services')
+    require(lan['mode'] in ('pilot', 'household'), 'Specify a LAN scope')
+    pilot = lan['mode'] == 'pilot'
     zone = lan['zone']
     require(isinstance(zone, str) and zone.startswith('lan.') and len(zone) <= 189,
             'Expected a LAN subdomain')
@@ -58,16 +60,23 @@ def validate(lan):
     require(any(address in block for block in PRIVATE), 'Use a private LAN address')
     fields(lan['clients'], 'restricted', 'household', 'admin')
     networks = []
-    for ranges in lan['clients'].values():
-        require(isinstance(ranges, list) and ranges, 'Declare each client class explicitly')
+    for group, ranges in lan['clients'].items():
+        require(isinstance(ranges, list), 'Expected client networks')
+        if pilot:
+            require(len(ranges) == (1 if group == 'restricted' else 0), 'Only one restricted pilot client')
+        else:
+            require(ranges, 'Declare each client class explicitly')
         for value in ranges:
             require(isinstance(value, str), 'Expected a client CIDR')
             net = IPv4Network(value)
             require(str(net) == value and any(net.subnet_of(block) for block in PRIVATE),
                     'Use a canonical private client CIDR')
+            if pilot:
+                require(net.prefixlen == 32 and address not in net, 'Pilot needs one distinct client address')
             require(not any(net.overlaps(other) for other in networks), 'Client ranges overlap')
             networks.append(net)
-    require(isinstance(lan['forwarders'], list) and lan['forwarders'], 'Declare DNS upstreams')
+    require(isinstance(lan['forwarders'], list) and bool(lan['forwarders']) != pilot,
+            'Use DNS upstreams only for the household scope')
     for value in lan['forwarders']:
         ip = ipv4(value)
         require(ip != address and not (ip.is_loopback or ip.is_link_local or ip.is_multicast
@@ -75,6 +84,8 @@ def validate(lan):
 
     reserved = {host, 'localhost', 'ns', 'dns', 'ntp', 'router', 'gateway', 'www', 'local'}
     require(isinstance(lan['services'], list) and lan['services'], 'No LAN services')
+    if pilot:
+        require(len(lan['services']) == 1, 'Only one pilot service')
     for service in lan['services']:
         fields(service, 'label', 'backend', 'access', 'health', 'owner', 'egress', 'backup', 'recovery')
         name = label(service['label'])
@@ -91,6 +102,10 @@ def validate(lan):
                 'Invalid health path')
         backend = service['backend']
         require(isinstance(backend, str), 'Expected an upstream target')
+        if pilot:
+            require(name == 'trial' and service['access'] == 'display' and not service['egress']
+                    and backend == 'unix//run/lan/trial.sock' and service['backup'] == 'stateless',
+                    'Pilot requires the stateless trial socket without dependencies')
         if backend == f'unix//run/lan/{name}.sock':
             continue
         match = re.fullmatch(r'http://([0-9.]+):([1-9][0-9]{0,4})', backend)
