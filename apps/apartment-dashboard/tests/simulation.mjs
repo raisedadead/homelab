@@ -201,16 +201,19 @@ test('room power rejects mixed scopes, reports partial failure, skips unavailabl
   const partial = controls.room(group, true);
   t.mock.timers.tick(500);
   assert.equal(await partial, false);
-  assert.match(controls.message, /Partial.*1 of 2/);
+  assert.match(controls.message, /Partial.*1 of 2 confirmed.*denied/);
   assert.equal(a.on, true);
   assert.equal(b.on, false);
   controls.scenario('unavailable', a);
   const available = controls.room(group, true);
+  assert.match(controls.message, /Pending.*1 skipped/);
   t.mock.timers.tick(500);
   assert.equal(await available, false);
+  assert.match(controls.message, /1 of 2 confirmed.*1 skipped/);
   assert.equal(b.on, true);
   controls.scenario('unavailable', b);
   assert.equal(await controls.room(group, false), false);
+  assert.match(controls.message, /No lights available.*2 skipped/);
   controls.scenario('recover');
   assert.equal(a.on, true);
   assert.equal(b.on, true);
@@ -221,4 +224,72 @@ test('room power rejects mixed scopes, reports partial failure, skips unavailabl
   assert.equal(b.on, false);
   assert.equal(speaker.playback, 'playing');
   assert.equal(d.on, false);
+});
+
+test('room feedback distinguishes denied and skipped lights; overlapping changes cannot replay', async t => {
+  const devices = fixture(t);
+  const [a, b, c, , speaker] = devices;
+  const controls = simulation(devices, readings, () => {});
+  const group = [a, b, c, speaker];
+  controls.scenario('unavailable', c);
+  controls.scenario('deny', b);
+  const turningOn = controls.room(group, true);
+  assert.equal(await controls.room(group, false), false);
+  assert.equal(await controls.send(a, { brightness: 90 }), false);
+  assert.match(controls.message, /Pending.*on.*1 skipped/);
+  t.mock.timers.tick(500);
+  assert.equal(await turningOn, false);
+  assert.match(controls.message, /1 of 3 confirmed.*1 skipped.*denied/);
+  controls.scenario('recover');
+  t.mock.timers.tick(2000);
+  assert.deepEqual([a.on, a.level, b.on, c.on], [true, 48, false, false]);
+
+  const cancelled = controls.room(group, true);
+  assert.equal(controls.pending(a), false, 'already on');
+  assert.equal(controls.pending(b), true);
+  controls.cancel();
+  t.mock.timers.tick(2000);
+  assert.equal(await cancelled, false);
+  assert.deepEqual([a.on, b.on, c.on], [true, false, false]);
+  assert.equal(controls.message, '');
+});
+
+test('an external switch during room power wins even for an unchanged neighbour', async t => {
+  const devices = fixture(t);
+  const [a, b, c] = devices;
+  const controls = simulation(devices, [{ ...readings[0], on: true }, ...readings.slice(1)], () => {}, profiles);
+  const room = controls.room([a, b, c], true);
+  assert.equal(controls.pending(a), false);
+  assert.equal(controls.pending(b), true);
+  controls.scenario('external', a);
+  t.mock.timers.tick(500);
+  assert.equal(await room, false);
+  assert.match(controls.message, /1 of 2 confirmed.*elsewhere/);
+  assert.deepEqual([a.on, b.on, c.on], [false, true, false]);
+});
+
+test('a late result cannot overwrite a newer action or replay after reconnect', async t => {
+  const devices = fixture(t);
+  const [a, b] = devices;
+  const controls = simulation(devices, readings, () => {});
+  controls.scenario('timeout', a);
+  const slow = controls.send(a, { on: true });
+  const level = controls.send(b, { brightness: 81 });
+  assert.match(controls.message, /Pending.*81%/);
+  assert.equal(b.level, 48);
+  t.mock.timers.tick(500);
+  assert.equal(await level, true);
+  assert.match(controls.message, /Confirmed.*81%/);
+  t.mock.timers.tick(1500);
+  assert.equal(await slow, false);
+  assert.match(controls.message, /Confirmed.*81%/);
+  assert.equal(a.on, false);
+
+  const off = controls.room([a, b], false);
+  controls.scenario('offline');
+  controls.scenario('recover');
+  assert.equal(await off, false);
+  t.mock.timers.tick(3000);
+  assert.deepEqual([a.on, b.on, b.level], [false, true, 81]);
+  assert.equal(controls.message, '');
 });

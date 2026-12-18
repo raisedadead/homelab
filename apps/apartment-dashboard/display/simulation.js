@@ -144,7 +144,7 @@ export function simulation(devices, readings, render, profiles = examples(device
     if (record) byId.set(record.id, byId.has(record.id) ? null : record);
   }
   const missing = new Set();
-  let online, session, fault, generation = 0, message = '';
+  let online, session, fault, generation = 0, latest = 0, message = '';
   const feed = snapshots(devices, ({ connected }) => { online = connected; });
   const capabilities = device => roster.has(device) ? policy.capabilities(device.id) : null;
   const pending = device => !!capabilities(device) && policy.pending(device.id);
@@ -194,13 +194,22 @@ export function simulation(devices, readings, render, profiles = examples(device
     });
   }
   async function send(device, change) {
-    const current = generation;
-    message = '';
+    if (pending(device)) return false;
+    const current = generation, action = ++latest;
     const result = request(device, change);
-    render();
+
+    const intent = change?.on != null ? (change.on ? 'On' : 'Off')
+      : change?.brightness != null ? `${change.brightness}%` : change?.kelvin ? 'White light' : 'Colour';
+
+    if (pending(device)) {
+      message = `Pending · ${intent}`;
+      render();
+    }
     const failure = await result;
     if (current === generation) {
-      if (failure) message = failure;
+      // Other lights may still need to repaint, but only the latest action
+      // owns the shared feedback line.
+      if (action === latest) message = failure || `Confirmed · ${intent}`;
       render();
     }
     return !failure;
@@ -212,20 +221,69 @@ export function simulation(devices, readings, render, profiles = examples(device
       render();
       return false;
     }
-    const current = generation;
     const targets = group.filter(capabilities);
-    message = '';
-    const requests = targets.map(device => available(device) ? request(device, { on }) : unavailable);
-    render();
-    const results = await Promise.all(requests);
-    const total = results.length;
-    const confirmed = results.filter(result => !result).length;
-    if (current === generation) {
-      if (!confirmed) message = online ? results[0] || unavailable : offline;
-      else if (confirmed < total) message = `Partial · ${confirmed} of ${total} confirmed`;
+
+    if (targets.some(pending)) return false;
+    const current = generation, action = ++latest;
+    let skipped = 0, waiting = 0;
+
+    const requests = targets.map(device => {
+      if (!available(device)) {
+        skipped++;
+
+        return null;
+      }
+
+      if (device.on === on) return '';
+      waiting++;
+
+      return request(device, { on }).then(reason => {
+        // Don't hold confirmed readings behind a slower neighbour's timeout.
+        if (--waiting && current === generation) render();
+
+        return reason;
+      });
+    });
+
+    const total = targets.length;
+    const omitted = skipped ? ` · ${skipped} skipped` : '';
+
+    if (skipped === total) {
+      message = online ? `No lights available${omitted}` : offline;
+      render();
+
+      return false;
+    }
+
+    if (waiting) {
+      message = `Pending · Lights ${on ? 'on' : 'off'}${omitted}`;
       render();
     }
-    return confirmed > 0 && confirmed === total;
+
+    const results = await Promise.all(requests);
+
+    if (current !== generation) return false;
+    let confirmed = 0, failure = '';
+
+    for (const [index, device] of targets.entries()) {
+      const reason = results[index];
+
+      if (reason === null) continue;
+      // A light already at the requested state needs no write. Recheck its
+      // reading too: an external switch may have moved while we were waiting.
+
+      if (!reason && device.on === on) confirmed++;
+      else if (!failure) failure = reason || (device.on == null ? unavailable : external);
+    }
+
+    if (action === latest) {
+      const partial = confirmed && confirmed < total ? 'Partial · ' : '';
+      message = `${partial}${confirmed} of ${total} confirmed${omitted}${failure ? ` · ${failure}` : ''}`;
+    }
+
+    render();
+
+    return confirmed === total;
   }
 
   function cancel() {

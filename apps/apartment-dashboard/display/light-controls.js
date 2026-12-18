@@ -15,9 +15,18 @@ function button(className, name, action) {
   const node = element('button', className);
   node.type = 'button';
   node.setAttribute('aria-label', name);
-  node.onclick = () => {
-    if (node.isConnected && !node.hasAttribute('aria-disabled')) action();
-  };
+  // A hold or press begun while waiting must not reverse a later confirmation.
+  let blockedPress = false;
+  node.addEventListener('pointerdown', () => { blockedPress = node.hasAttribute('aria-disabled'); });
+  node.addEventListener('keydown', event => {
+    if ((event.key === 'Enter' && event.repeat) ||
+        (event.key === ' ' && node.hasAttribute('aria-disabled'))) event.preventDefault();
+  });
+  node.addEventListener('click', event => {
+    if (event.detail && blockedPress) return;
+
+    if (node.isConnected && !node.disabled && !node.hasAttribute('aria-disabled')) action();
+  });
   return node;
 }
 
@@ -119,8 +128,8 @@ function setting(parent, device, controls, key, title, min, max, compact = false
     restore();
   };
   input.onchange = () => {
-    if (!input.isConnected || !controls.available(device)) return;
-    controls.send(device, { [key]: color ? rgb(input.value) : input.valueAsNumber });
+    if (draft == null || !input.isConnected || !controls.available(device)) return;
+    controls.send(device, { [key]: color ? rgb(draft) : draft });
   };
   return (available, pending) => {
     lock(input, available, pending);
@@ -137,7 +146,9 @@ function colors(parent, device, controls) {
   const swatches = palette.map(color => {
     const name = tone({ color });
     const swatch = button('light-swatch', name, () => {
-      if (controls.available(device)) controls.send(device, { rgb: rgb(color) });
+      if (controls.available(device) && !(device.on && !device.kelvin && device.color === color)) {
+        controls.send(device, { rgb: rgb(color) });
+      }
     });
     swatch.title = name;
     swatch.dataset.swatch = color;
@@ -210,9 +221,8 @@ export function lightControls(controls) {
       let selected, lights, turnOn;
 
       const power = button('light-room', 'Room lights', () => {
-        const targets = lights.filter(controls.available);
-
-        if (targets.length >= 2) controls.room(targets, turnOn);
+        // Include unavailable members in the result, never in the dispatch.
+        if (!power.hidden) controls.room(lights, turnOn);
       });
       power.dataset.roomPower = '';
       const caption = element('span', '');
@@ -235,24 +245,30 @@ export function lightControls(controls) {
           }
         }
 
-        let count = 0, pending = false;
-        turnOn = true;
-        for (const device of lights) {
-          if (controls.pending(device)) pending = true;
-          else if (!controls.available(device)) continue;
-          count++;
-
-          if (device.on) turnOn = false;
-        }
-
-        power.hidden = count < 2;
-        lock(power, !power.hidden, pending);
+        power.hidden = lights.length < 2;
 
         if (power.hidden) return;
-        const text = pending ? 'Updating lights' : turnOn ? 'Turn lights on' : 'Turn lights off';
+
+        let available = 0, lit = 0, pending = 0;
+
+        for (const device of lights) {
+          if (controls.pending(device)) pending++;
+          else if (controls.available(device)) {
+            available++;
+
+            if (device.on) lit++;
+          }
+        }
+
+        turnOn = !lit;
+        const count = lit || available;
+
+        const text = pending ? `${pending} pending` : !count ? 'No lights ready'
+          : `Turn ${count} ${count === 1 ? 'light' : 'lights'} ${turnOn ? 'on' : 'off'}`;
         label(caption, text);
         power.setAttribute('aria-label', `${text}, ${group.name}`);
-        power.setAttribute('aria-busy', pending);
+        power.setAttribute('aria-busy', pending > 0);
+        lock(power, available > 0, pending > 0);
       };
     },
 

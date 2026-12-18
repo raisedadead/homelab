@@ -11,13 +11,15 @@
   gap: .4em;
   min-height: 48px;
   padding: .5em .75em;
-  min-inline-size: min(11.25em, 100%);
-  max-inline-size: 100%;
+  inline-size: min(12em, 100%);
   border: 1px solid var(--accent);
   color: var(--accent);
   background: var(--key);
   font-size: max(1rem, .9em);
 }
+.light-room span { overflow-wrap: anywhere; }
+.light-room[aria-busy="true"] { border-style: dashed; }
+.light-room:disabled { color: var(--muted); border-color: var(--line); }
 .light-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -211,18 +213,17 @@
 }
 .light-swatch[aria-pressed="true"]::before { outline: 2px solid var(--ink); outline-offset: 1px; }
 :is(.light-row, .light-detail, .light-header) :is(button, input):is(:disabled, [aria-disabled]) {
-  opacity: .55;
-  cursor: not-allowed;
   box-shadow: none;
   scale: none;
 }
+:is(.light-row, .light-detail) :is(button, input):is(:disabled, [aria-disabled]) { opacity: .55; }
+:is(.light-row, .light-detail, .light-header) :disabled { cursor: not-allowed; }
 :is(.light-row, .light-detail, .light-header) [aria-disabled] { cursor: progress; }
 @container (width < 18em) {
   .light-row .row { grid-column: 1 / -1; }
   .light-row .light-field { grid-column: 1; grid-row: 2; grid-template-columns: minmax(0, 1fr); }
   .light-row .light-field svg { display: none; }
   .light-power { grid-column: 2; grid-row: 2; justify-self: end; }
-  .light-header .light-room { min-inline-size: 0; }
 }
 @media (forced-colors: active) {
   .light-range { --track: CanvasText; }
