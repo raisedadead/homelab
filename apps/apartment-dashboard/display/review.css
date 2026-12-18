@@ -1,0 +1,26 @@
+.scenarios {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: var(--control);
+  height: var(--control);
+  place-items: center;
+  border: 1px solid var(--edge, var(--dl-ring));
+  border-radius: 50%;
+}
+.scenarios select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 1rem; }
+.scenarios:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tools .scenarios { margin-left: auto; order: 1; }
+.tools .theme { order: 2; }
+.bar .scenarios { margin-inline-start: .25em; }
+@media (max-width: 38rem) {
+  .bar { gap: 2px; }
+  .bar .scenarios { margin: 0; }
+  .bar .clock { padding: 0; }
+  .bar .clock svg { display: none; }
+  .bar .destinations { gap: 0; }
+}
+@media (max-width: 22rem) {
+  .bar .clock time { font-size: 1.1em; }
+  .tools p { font-size: .91em; }
+}
