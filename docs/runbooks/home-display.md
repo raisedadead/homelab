@@ -149,60 +149,33 @@ These are on-demand live config copies, not a scheduled backup or a transaction 
 
 ## Release the LAN gateway
 
-Build on the Apple Silicon Mac. Only code goes into the image, not the household package or Home Assistant credentials. Public CI tests policy only. Publishing, signing and deploying require explicit approval; a normal site deployment does none of them.
-
-### Set up trust and package access once
-
-1. Create a dedicated Ed25519 key and make it available through the 1Password SSH agent or `ssh-agent`. Save **one OpenSSH public key** at `~/.config/homelab/gateway-signing.pub`. Compare `ssh-keygen -lf ~/.config/homelab/gateway-signing.pub` with the fingerprint from the key manager and `ssh-add -l`. The operator must own every component from `$HOME` through the key file, without symlinks or group/other write access. Use `0700` for `homelab/` and `0600` for the file. Never trust a key supplied with a release. Keep the private key off the Pi and out of Git.
-2. Provision the [two registry credentials](../reference/secrets.md#secrets) in 1Password. `publisher` is the lowercase personal GitHub owner; `username` is a different account. Never put tokens in command arguments, logs or CI.
-3. With separate setup approval, bootstrap `ghcr.io/OWNER/apartment-gateway:bootstrap` **only if absent**. Push a harmless image (e.g. `FROM scratch` with just a text file) from outside any repository, without a source label, using isolated publisher credentials. Keep the tag. The release command requires an existing **private, standalone** package. Check [package settings](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility): no linked repository, no inheritance, no Actions access. Grant the reader **Read** only.
-4. In separate clean registry sessions, confirm the reader can pull that digest and an unrelated **authenticated** account with a valid `read:packages` token is denied the same digest. Also check anonymous denial. A login failure, network error or anonymous denial alone is not proof. Stop on unexpected access; repeat after any permissions change.
-
-### Prepare the Mac
-
-Use a clean checkout of the reviewed commit, Git, the [dashboard Python 3.13 environment](../../apps/apartment-dashboard/README.md#run-on-macos), OpenSSH with `ssh-keygen -Y`, the 1Password CLI and local Docker over a Unix socket with ARM64 platform support for `save` and `push`. Cache the Linux ARM64 `BASE` from [display_image.py](../../apps/apartment-dashboard/scripts/display_image.py) and the locked `websockets-15.0.1-py3-none-any.whl` from `uv.lock`. Use stable Trivy 0.77.0 or newer at `/opt/homebrew/bin/trivy`.
-
-Downloads are separate, approved network operations. Refresh the vulnerability database before building:
-
-```sh
-/opt/homebrew/bin/trivy image --disable-telemetry --skip-version-check \
-  --cache-dir "$HOME/.cache/trivy" --download-db-only
-```
-
-The offline scan requires a schema 2 database updated less than 24 hours ago, with `UpdatedAt ≤ DownloadedAt ≤ now < NextUpdate`. If stale, refresh separately; the scan never downloads updates.
+The **image is public; the dashboard stays private**. Only gateway code and locked dependencies belong in the image. Keep household data, artwork, runtime settings, tokens and GitHub credentials out of the build context, layers, logs and artifacts. Normal CI never publishes. A release does not deploy anything.
 
 ### Review and publish
 
-From the repository root set `SOURCE` to the independently reviewed full lowercase 40-hex commit at HEAD, `OWNER` to the package owner, `VERSION` to a numeric version such as `1.2.3`, `WHEEL` to the absolute wheel path and `RELEASES` to an existing absolute directory on encrypted storage outside Git. Use owner-only directories (`0700`) and files (`0600`), no symlinks. Each output path must be new.
+1. Review the exact commit at the tip of protected `main` in `raisedadead/homelab`, including the [workflow](../../.github/workflows/gateway-release.yml) and build inputs. Confirm the destination is `ghcr.io/raisedadead/apartment-gateway`. Stop if an unexpected package already exists. Get approval for that source, destination and a new version.
+2. In GitHub, choose **Actions → Gateway release → Run workflow**. Select **main**. Enter the new **version** (for example `0.1.0`, no `v`) and the independently reviewed commit as **source** (all 40 lowercase hex digits). Run the workflow. It checks both inputs before building and stops if `main` no longer matches `source`. If the branch moved, review and approve the new commit before trying again.
+3. The GitHub-hosted `ubuntu-24.04-arm` runner builds once and tests the Linux ARM64 image. Trivy checks for secrets, end-of-life software and vulnerabilities with a current database. Do not ignore findings. Only after a pass does the workflow push that same image with the version and `sha-<full commit>` tags using GitHub's built-in `GITHUB_TOKEN`. It uploads an SPDX software bill of materials (SBOM) and creates a GitHub provenance attestation for the pushed manifest digest.
+4. Require a successful run, review the SBOM and match the attested digest to the package version. Both tags must identify the same single ARM64 manifest. A tag or a push from a failed run is not a release. Never use a local publisher, signing key, extra account or personal access token.
 
-```sh
-cd apps/apartment-dashboard
-umask 077
-.venv/bin/python -B -m gateway.ci.release "${VERSION:?}" "${WHEEL:?}" \
-  --source "${SOURCE:?}" --owner "${OWNER:?}" --output "${RELEASES:?}/$VERSION-review"
-```
+**If publication stops:** the workflow refuses to reuse either tag. Check both the version and `sha-<full commit>` tags. Retry the approved release manually only if neither exists and `main` still points to the reviewed commit. If either exists, treat the failed run as incomplete. Do not deploy it, delete or overwrite tags, or try to repair the release. Review and approve a new commit on protected `main` and dispatch a fresh version.
 
-This builds and smoke-tests locally, scans the image and writes `sbom.spdx.json` without publishing, signing or reading credentials. Review the inventory.
+### Make the package public once
 
-On macOS with the [1Password SSH agent](https://developer.1password.com/docs/ssh/agent/compatibility/), select its socket for each command without changing the shell default. Check the fingerprint against the pinned public key **before** publishing:
+The [first push](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#pushing-container-images) creates the package **private** by default, even for a public repository. Do not seed it manually. Treat the workflow outputs as public from the start.
 
-```sh
-SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" ssh-add -l
-```
+Before changing visibility, review **all** package versions, their contents, the source repository link and who can write. Stop on unknown versions, private material or unexpected access. With explicit approval, go to **Your profile → Packages → apartment-gateway → Package settings → Danger Zone → Change visibility → Public**. Type the package name and confirm. **[This cannot be reversed](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility#configuring-visibility-of-packages-for-your-personal-account).** Future pushes are public immediately.
 
-Stop if the key is missing or mismatched. After approval for that source, version, destination and signing key, run from the same directory (omit the socket override if using the default `ssh-agent`):
-
-```sh
-SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" \
-  .venv/bin/python -B -m gateway.ci.release "${VERSION:?}" "${WHEEL:?}" \
-  --source "${SOURCE:?}" --owner "${OWNER:?}" --output "${RELEASES:?}/$VERSION" --publish
-```
-
-This builds once for publication, checks and pushes that candidate, verifies the remote manifest and signs `release.json` through the agent. The signature binds the commit, version, image digest and SBOM hash. A tag, local image ID or successful push alone is **not** a release. If signing or verification fails, do not deploy.
+For each release, with approval, use a disposable Docker host with no cached copy, registry login or credential helper. Set `IMAGE` to the full `image` reference from the successful run summary. Use `docker pull --platform linux/arm64 "${IMAGE:?}"` and compare the returned digest with the attested digest. If the anonymous pull fails or the digest differs, stop. Do not sign in or switch to a tag.
 
 ### Select a build
 
-Save the successful command's JSON in a separate private selection file. Keep `gateway_evidence_dir` (absolute path on the Mac) and `gateway_build` unchanged. The latter has exactly `image` (full GHCR digest reference), `source` and `release_sha256` (SHA-256 of the signed JSON bytes, 64 lowercase hex digits). Add:
+Copy the run summary's `gateway_build` mapping into a private selection file on encrypted storage outside Git. It has exactly two fields:
+
+- `image`: `ghcr.io/raisedadead/apartment-gateway@sha256:` followed by the 64 lowercase hex digits of the **manifest** digest, not a local image ID.
+- `source`: the independently reviewed Git commit, all 40 lowercase hex digits.
+
+Add these fields alongside `gateway_build`:
 
 | Field | Value |
 | --- | --- |
@@ -211,13 +184,13 @@ Save the successful command's JSON in a separate private selection file. Keep `g
 | `gateway_revision` | Verified private display package digest, not the container digest |
 | `gateway_timesync_uid` | Numeric owner of the target's synchronized clock marker |
 
-Back up the exact `release.json`, `release.json.sig` and `sbom.spdx.json` together with each selection on encrypted storage outside Git. Retain the trusted fingerprint separately. Do not reformat signed files.
+Keep the current and previous selections and their Compose hashes for recovery. Back up the private display packages and viewer state separately.
 
 ### Plan, switch or recover
 
 Use an approved, backed-up host with a verified SSH key and Docker Compose. Provision the [private mounts](../../apps/apartment-dashboard/gateway/compose.yaml) and [HA relay](../../apps/apartment-dashboard/gateway/display-ha.socket) separately. `/var/lib/display` and `packages/` must be root-owned and not writable by others. The service user (UID 10001) owns `state/`, `packages/<revision>/` and `/run/lan` (0700), and `token` (0400). Keep both package revisions. Arrange for the runtime directories, relay and clock marker to be available after reboot. This play does not provision DNS, TLS, the proxy or HA.
 
-From the repository root, set `TARGET` to the inventory alias and `SELECTION` to the absolute private file path. Planning checks the target by SSH and, for deploy, stages a temporary copy of the Compose definition, without pulling, reading secrets or switching services.
+From the repository root, set `TARGET` to the inventory alias and `SELECTION` to the absolute private file path. Planning checks the target by SSH and, for deploy, stages a temporary copy of the Compose definition. It does not contact GitHub, pull images, read secrets or switch services.
 
 ```sh
 export ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
@@ -228,11 +201,13 @@ gateway() {
 gateway
 ```
 
-Record the plan's Compose hash with the selection. After approval only, run `gateway -e "gateway_approve=${APPROVAL:?}"` with that exact plan digest. Do not save approval in the selection. For **deploy**, the Mac verifies the release, SBOM and signature against the pinned key before reading the pull credential. Only a short-lived package pull token goes to the Pi.
+Record the plan's Compose hash with the selection. After approval only, run `gateway -e "gateway_approve=${APPROVAL:?}"` with that exact plan digest. Do not save approval in the selection.
+
+For **deploy** only, the Mac needs a current [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Its existing GitHub login is for querying attestations, not registry access. Before staging, the controller verifies the exact image and commit against GitHub's attestation from `raisedadead/homelab/.github/workflows/gateway-release.yml` on `refs/heads/main`, rejecting self-hosted runners. If verification fails, stop. The Pi receives only the image reference for staging and pulls anonymously by digest with a clean Docker configuration. No registry credentials or 1Password access are needed.
 
 The gateway briefly restarts. A new build must deny anonymous reads, pair a temporary viewer, reject replay, receive an HA snapshot and revoke the viewer. A failed switch attempts to restore the previous service, or stops the failed first installation. If recovery fails, inspect the host before retrying.
 
-If the controller loses power or disconnects, run a fresh plan. A `pending` fingerprint means the switch was interrupted. An unverified candidate cannot automatically restart. **Recover and rollback** use retained host state and the saved selection, not the evidence directory, signing agent or registry.
+If the controller loses power or disconnects, run a fresh plan. A `pending` fingerprint means the switch was interrupted. An unverified candidate cannot automatically restart. **Recover and rollback** use retained host state and the saved selection, without contacting GitHub or pulling images.
 
 To **recover offline**, use the **current** saved selection and its recorded `gateway_compose_sha256`, not the previous release. Set `gateway_operation: recover`, review `current` and `pending`, then approve that new plan. This restores the last committed service even during the first upgrade, when no previous version exists. If the first installation was interrupted (`current: none`), use the pending selection instead. Recovery then removes only that uncommitted trial. It never promotes a build or needs GitHub, the vault or a live feed. If the container doesn't match, inspect it rather than removing it by name.
 

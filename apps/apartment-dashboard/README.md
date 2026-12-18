@@ -58,9 +58,11 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Follow the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) on the ARM64 Mac. `gateway.ci.release` builds, smoke-tests and scans locally with cached inputs. Only `--publish` pushes to the private standalone GHCR package and signs the release record through the SSH agent. For 1Password, use the [per-command socket override](../../docs/runbooks/home-display.md#review-and-publish) for both the fingerprint check and publication. Keep the evidence outside Git. Deployment is a separate approval, not part of CI, a normal site deployment or the direct TLS viewer below.
+Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter a new **version** such as `0.1.0` and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds and scans the code-only image once, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
 
-From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy using Python's standard library and a temporary OpenSSH agent. No package access or operator key is needed.
+The first push creates a private package. Review all contents before the one-time, irreversible switch to public. Verify anonymous access by digest. Only a separately approved deploy checks GitHub provenance on the Mac and stages the image on the Pi. No registry account, personal token or local signing key is needed. Runtime data stays private. Recovery and rollback work offline.
+
+From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database. This does not publish or attest a release.
 
 With the same cached inputs as above, run these from the repository root:
 

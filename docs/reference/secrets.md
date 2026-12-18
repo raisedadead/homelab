@@ -36,11 +36,14 @@ If a finding is a false positive, add `gitleaks:allow` in a comment on that line
 | Homebridge PIN, Xiaomi tokens and bridge IDs | the Environment `homelab-homebridge`: `HOMEBRIDGE_PIN`, `XIAOMI_TOKEN_LIVING`, `XIAOMI_TOKEN_OFFICE`, `XIAOMI_TOKEN_BEDSIDE`, `HOMEBRIDGE_BRIDGE_ID`, `HOMEBRIDGE_WIZ_BRIDGE_ID`, `HOMEBRIDGE_ELGATO_BRIDGE_ID`, `HOMEBRIDGE_XIAOMI_BRIDGE_ID` | `ansible/.envrc` (`op run --environment`) |
 | Home Assistant token (admin, long-lived) | `op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential` | `hass-cli` and [home-dashboard](../runbooks/home-display.md). Never store it on the frame. |
 | Local snapshot age identity | `op://1P-CLI-AND-API/Homelab-Home-Snapshot-Age/password` | `scripts/home-snapshot`, created once by `init` |
-| Gateway publisher | `op://1P-CLI-AND-API/Homelab-Gateway-Release/` fields `publisher`, `publish-credential` | The Mac [release command](../runbooks/home-display.md#release-the-lan-gateway) with `--publish` only. Package owner's login and classic token with `read:packages` and `write:packages`, no `repo` or `delete:packages`. |
-| Gateway reader | Same item, fields `username`, `credential` | Separate read-only package account and classic token with only `read:packages`. Approved deploys verify local signed evidence before reading these on the Mac. The Pi receives only a temporary package pull token. |
-| Gateway signing key | Dedicated Ed25519 SSH key in the operator's SSH agent (e.g. 1Password) | The Mac signs through the agent. Pin only its independently verified public key at `~/.config/homelab/gateway-signing.pub`. Keep signing material out of Git, CI and the Pi. |
 | Frame app signing key | `Homelab-Frame-Signing` in `1P-CLI-AND-API` | `scripts/home-frame-sign` reads the encrypted Android keystore and password. Keep this item for all updates. |
 | Tailscale OAuth client and DNS nameservers | `op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza` (the field ID of `Client ID`), `sa5rucda74z3gxx3yapljb5oiy` (the field ID of `Client secret`), `dns_nameserver`, `split_dns_nameserver` | `terraform/tailscale/op.refs` |
+
+### LAN gateway
+
+The [public gateway image](../runbooks/home-display.md#release-the-lan-gateway) needs no registry account, personal access token or local signing key. Only the manual release workflow on protected `main` publishes, using the built-in `GITHUB_TOKEN` and GitHub attestations. On approved deploys the Mac uses its GitHub CLI session for the attestation API only. The Pi pulls anonymously. Home Assistant credentials and private display data stay outside the image.
+
+The old `Homelab-Gateway-Release` entry and gateway SSH signing key are obsolete. Do not populate or use them. Any removal is a separate operator decision. The Frame app signing key is unrelated and still required.
 
 ### OpenTofu
 
