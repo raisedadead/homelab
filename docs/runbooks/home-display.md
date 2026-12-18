@@ -182,10 +182,19 @@ umask 077
   --source "${SOURCE:?}" --owner "${OWNER:?}" --output "${RELEASES:?}/$VERSION-review"
 ```
 
-This builds and smoke-tests locally, scans the image and writes `sbom.spdx.json` without publishing, signing or reading credentials. Review the inventory. After approval for that source, version, destination and signing key, run from the same directory:
+This builds and smoke-tests locally, scans the image and writes `sbom.spdx.json` without publishing, signing or reading credentials. Review the inventory.
+
+On macOS with the [1Password SSH agent](https://developer.1password.com/docs/ssh/agent/compatibility/), select its socket for each command without changing the shell default. Check the fingerprint against the pinned public key **before** publishing:
 
 ```sh
-.venv/bin/python -B -m gateway.ci.release "${VERSION:?}" "${WHEEL:?}" \
+SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" ssh-add -l
+```
+
+Stop if the key is missing or mismatched. After approval for that source, version, destination and signing key, run from the same directory (omit the socket override if using the default `ssh-agent`):
+
+```sh
+SSH_AUTH_SOCK="$HOME/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock" \
+  .venv/bin/python -B -m gateway.ci.release "${VERSION:?}" "${WHEEL:?}" \
   --source "${SOURCE:?}" --owner "${OWNER:?}" --output "${RELEASES:?}/$VERSION" --publish
 ```
 

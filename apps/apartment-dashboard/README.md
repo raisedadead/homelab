@@ -58,7 +58,7 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Follow the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) on the ARM64 Mac. `gateway.ci.release` builds, smoke-tests and scans locally with cached inputs. Only `--publish` pushes to the private standalone GHCR package and signs the release record through the SSH agent. Keep the evidence outside Git. Deployment is a separate approval, not part of CI, a normal site deployment or the direct TLS viewer below.
+Follow the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) on the ARM64 Mac. `gateway.ci.release` builds, smoke-tests and scans locally with cached inputs. Only `--publish` pushes to the private standalone GHCR package and signs the release record through the SSH agent. For 1Password, use the [per-command socket override](../../docs/runbooks/home-display.md#review-and-publish) for both the fingerprint check and publication. Keep the evidence outside Git. Deployment is a separate approval, not part of CI, a normal site deployment or the direct TLS viewer below.
 
 From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy using Python's standard library and a temporary OpenSSH agent. No package access or operator key is needed.
 
