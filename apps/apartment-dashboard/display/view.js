@@ -54,11 +54,14 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
 
   const bar = element('header', 'bar');
   const cardClose = card.querySelector('.close-card');
-  const clock = link('overview', 'clock', 'clock');
-  clock.setAttribute('aria-label', 'Clock');
-  clock.title = 'Clock';
+  const screensaver = link('overview', 'clock', 'screensaver');
+  screensaver.title = 'Back to screensaver';
+  screensaver.setAttribute('aria-label', screensaver.title);
+  const info = element('div', 'bar-info');
   const time = element('time', '');
-  clock.append(time);
+  const date = element('span', 'date');
+  info.append(time, date);
+  if (widgets?.weather) info.append(widgets.weather);
   const navigation = element('nav', 'destinations');
   navigation.setAttribute('aria-label', 'Display');
   const home = link(directory.path, 'primary', 'home', 'Home');
@@ -68,7 +71,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   navigation.append(home, devices);
   const utilities = element('div', 'utilities');
   utilities.append(toggle);
-  bar.append(clock, navigation, utilities);
+  bar.append(screensaver, info, navigation, utilities);
 
   if (widgets?.frame) bar.append(widgets.frame);
   const page = element('div', 'page');
@@ -84,6 +87,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     setTheme(now);
     // Resolve the local zone afresh after travel or a system time-zone change.
     label(time, now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
+    label(date, now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }));
     label(pages.time, time.textContent);
     label(pages.date, now.toLocaleDateString(undefined, { dateStyle: 'full' }));
     if (!document.hidden) tick = setTimeout(updateClock, 60000 - now.getTime() % 60000);
@@ -92,6 +96,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   // Only opaque route keys enter the URL. Keep scroll offsets and elements in
   // memory per visit, never in browser state; idle invalidates Forward too.
   let session, index, current, visiblePage;
+  let press, tap;
   let dismissingCard = false;
   const visits = [];
   const originalTitle = document.title;
@@ -106,6 +111,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
 
     if (current.view === 'device') pages.render(visits[index - 1].target);
     pages.render(current);
+    checkPress();
   }
   function remember(focus) {
     const visit = visits[index];
@@ -122,7 +128,8 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
       visiblePage = target;
       const overview = view === 'overview';
       theme.scheme = overview ? 'daylight' : 'atlas';
-      clock.hidden = overview;
+      screensaver.hidden = overview;
+      info.hidden = overview;
       navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
 
       if (target === directory) home.setAttribute('aria-current', 'page');
@@ -139,6 +146,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     if (view === 'plan') pages.panel.scrollTop = panel ?? 0;
   }
   function show(position) {
+    cancelPin();
     const saved = visits[position];
     const leavingCard = current?.view === 'device';
     // Don't take focus from the parent on initial load, reconnect or idle reset.
@@ -151,14 +159,14 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
 
     if (leavingCard) {
       card.close();
-      bar.prepend(clock);
+      bar.prepend(screensaver);
       widgets?.moveScenarios?.(null);
       card.remove();
     }
 
     // Browser history can retain titles: never put household labels there.
     if (view === 'device') {
-      // Native Back from Clock can reopen the card without visiting its room first.
+      // Native Back from the screensaver can reopen the card without visiting its room first.
       const parent = visits[index - 1];
       dismissingCard = false;
 
@@ -166,7 +174,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
       pages.select(current);
       root.append(card);
       // The bar is inert while the modal is open. Move the one shortcut inside.
-      cardClose.before(clock);
+      cardClose.before(screensaver);
       widgets?.moveScenarios?.(card);
       pages.render(current);
       card.showModal();
@@ -219,8 +227,81 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     visit(target, switching);
   }
 
+  function pinReady(pin) {
+    return current.view === 'plan' && pin.isConnected && root.contains(pin) && !pin.hidden &&
+      !pin.matches(':disabled, [aria-disabled="true"], [aria-busy="true"]');
+  }
+  function cancelPin() {
+    press = tap = null;
+  }
+  function checkPress() {
+    if (!press) return;
+    const { pin, device, revision, on } = press;
+    if (!pinReady(pin)) return cancelPin();
+    // A state change disarms the hold permanently, but a short tap can still open the card.
+    if (device && (device.revision !== revision || device.on !== on)) press.device = null;
+  }
+
+  if (widgets?.toggle && roster.plan) {
+    const selector = 'button.pin[data-pin]';
+    window.addEventListener('pointerdown', event => {
+      if (!event.isTrusted) return;
+      // A second contact anywhere cancels the first, including outside the map.
+      if (press || !event.isPrimary || event.button || event.ctrlKey) return cancelPin();
+      const pin = event.target.closest(selector);
+      if (!pin || !pinReady(pin)) return cancelPin();
+
+      event.preventDefault(); // Don't move focus on a hold. Touch scrolling remains native.
+      pin.setPointerCapture(event.pointerId);
+      const { device } = routes.get(`device/${pin.dataset.pin}`);
+      press = { pin, down: event, device, revision: device.revision, on: device.on };
+      tap = null;
+    }, { capture: true, signal });
+
+    function movedTooFar(event) {
+      const { down } = press;
+      return Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) > 10;
+    }
+    function trackPin(event) {
+      if (!press || event.pointerId !== press.down.pointerId) return;
+      const { pin, down } = press;
+      if (!event.isTrusted || !event.isPrimary || movedTooFar(event)) return cancelPin();
+      if (event.type === 'pointermove') {
+        if (event.buttons !== 1 || event.getCoalescedEvents?.().some(movedTooFar)) cancelPin();
+        return;
+      }
+      if (event.type !== 'pointerup' || event.button || !pin.hasPointerCapture(event.pointerId)) return cancelPin();
+
+      checkPress();
+      if (!press) return;
+      const { device } = press;
+      press = null;
+      if (event.timeStamp - down.timeStamp < 500) tap = pin;
+      else if (device) widgets.toggle(device);
+    }
+    for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+      window.addEventListener(type, trackPin, { signal });
+    }
+    window.addEventListener('blur', cancelPin, { signal });
+    window.addEventListener('scroll', cancelPin, { capture: true, signal });
+    root.addEventListener('contextmenu', event => {
+      if (press && press.down.pointerType !== 'mouse' && press.pin.contains(event.target)) event.preventDefault();
+    }, { signal });
+    root.addEventListener('click', event => {
+      const pin = event.target.closest(selector);
+      if (!pin || event.button) return;
+      // Only a short release admits its native pointer click. Keyboard activation stands alone.
+      if (!event.isTrusted || ((event.detail || event.pointerType) && tap !== pin) || !pinReady(pin)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      navigate(routes.get(`device/${pin.dataset.pin}`), pin);
+    }, { capture: true, signal });
+  }
+
   card.addEventListener('close', () => {
-    // A queued close from Clock may arrive alongside Escape after a quick Back.
+    // A queued close from the screensaver shortcut may arrive alongside Escape after a quick Back.
     // Only the first close of the current card may request a history traversal.
     if (card.open || current.view !== 'device' || dismissingCard) return;
     dismissingCard = true;
@@ -231,7 +312,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     if (!anchor || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
 
-    if (anchor === clock) widgets?.cancel?.();
+    if (anchor === screensaver) widgets?.cancel?.();
     navigate(routes.get(anchor.hash.slice(1)), anchor);
   }, { signal });
   window.addEventListener('popstate', ({ state }) => {

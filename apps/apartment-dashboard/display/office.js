@@ -9,12 +9,12 @@ const pairing = document.querySelector('#pairing');
 const form = pairing.querySelector('form');
 const code = form.querySelector('#code');
 const pairStatus = pairing.querySelector('#pair-status');
+const connecting = document.querySelector('#connecting');
 const indicator = document.querySelector('#connection');
 const root = document.querySelector('#stage');
 const sessionKey = 'apartment-dashboard.office';
 const silence = 5000;
 const confirmationTime = 5000;
-const powerOnly = Object.freeze({ brightness: false, white: false, color: false });
 let socket, timer, session, display;
 let delay = 1000;
 
@@ -45,48 +45,59 @@ function matches(device, change) {
   return !change.brightness || device.level === change.brightness;
 }
 
-function summary({ observed, unchanged, skipped, rejected, uncertain, failed }) {
-  const sent = observed + rejected + uncertain;
-  const total = sent + unchanged + skipped + failed;
-  if (total === 1) {
-    if (observed) return 'Change observed';
-    if (unchanged) return 'Unchanged';
-    if (rejected) return 'Rejected';
-    if (uncertain) return 'Unconfirmed';
-    return 'Not sent';
+function summary({ name, observed, unchanged, skipped, rejected, uncertain, failed }) {
+  const exceptions = skipped + rejected + uncertain + failed;
+  if (!exceptions) return '';
+  if (observed + unchanged + exceptions === 1) {
+    if (skipped) return `Skipped ${name}.`;
+    if (rejected) return `Change denied for ${name}.`;
+    if (uncertain) return `Couldn’t confirm the change to ${name}.`;
+    return `No change sent to ${name}.`;
   }
   const parts = [];
-  if ((observed || unchanged) && (skipped || rejected || uncertain || failed)) parts.push('Partial');
-  if (sent) parts.push(`${observed} of ${sent} observed`);
+  if (observed) parts.push(`${observed} changed`);
   if (unchanged) parts.push(`${unchanged} unchanged`);
   if (skipped) parts.push(`${skipped} skipped`);
-  if (rejected) parts.push(`${rejected} rejected`);
+  if (rejected) parts.push(`${rejected} denied`);
   if (uncertain) parts.push(`${uncertain} unconfirmed`);
   if (failed) parts.push(`${failed} not sent`);
-  return parts.join(' · ');
+  return `${parts.join(', ')}.`;
+}
+
+function message(state, feedback) {
+  if (state === 'connected') return feedback;
+  const offline = state === 'stale' ? 'Offline. Showing last readings.' : 'Offline. No readings yet.';
+  return feedback ? `${offline} ${feedback}` : offline;
 }
 
 function dashboard(roster, plan) {
-  const devices = new Map(roster.devices.map(device => [device.id, device]));
+  const items = new Map();
   const requests = new Map();
-  const detailStatus = element('output', '');
+  const weather = element('span', 'weather');
+  weather.hidden = true;
   let dirty = false, received = false, freshUntil = 0, expires, sequence = 0, feedback = '', batch;
   const model = snapshots(roster.devices, () => { dirty = true; });
   const capabilities = device => {
     if (device.audio || device.availability !== 'available' || device.on === null || !device.profile) return null;
-    return device.on ? device.profile : powerOnly;
+    return device.profile;
   };
   const pending = device => !!device.request;
   const available = device => !!capabilities(device) && !pending(device) && !document.hidden &&
     socket?.readyState === WebSocket.OPEN && performance.now() < freshUntil;
 
+  function updateWeather(reading) {
+    const condition = typeof reading?.condition === 'string' ? reading.condition.trim() : '';
+    const hidden = !condition || /^(unknown|unavailable)$/i.test(condition) ||
+      !Number.isFinite(reading.temperature) || (reading.unit !== '°C' && reading.unit !== '°F');
+    label(weather, hidden ? '' : `${Math.round(reading.temperature)}${reading.unit} ${condition}`);
+    if (weather.hidden !== hidden) weather.hidden = hidden;
+  }
+
   function refresh() {
     const state = freshUntil ? 'connected' : received ? 'stale' : 'empty';
-    const status = freshUntil ? 'Live' : received ? 'Offline · last known' : 'Offline · no readings';
-    const message = feedback ? `${status} · ${feedback}` : status;
+    if (indicator.dataset.state === 'connecting') connecting.remove();
     indicator.dataset.state = state;
-    label(indicator, message);
-    label(detailStatus, message);
+    label(indicator, message(state, feedback));
     render();
     dirty = false;
   }
@@ -113,7 +124,10 @@ function dashboard(roster, plan) {
     if (lights.some(pending)) return;
     // Concurrent changes share one feedback line. A neighbouring success must
     // not erase an earlier rejection or timeout while the others are in flight.
-    if (!requests.size) batch = { unchanged: 0, skipped: 0, observed: 0, rejected: 0, uncertain: 0, failed: 0 };
+    if (!requests.size) {
+      const name = lights.length === 1 ? items.get(lights[0].id).name : undefined;
+      batch = { name, unchanged: 0, skipped: 0, observed: 0, rejected: 0, uncertain: 0, failed: 0 };
+    }
     const buffered = socket?.bufferedAmount;
     for (const device of lights) {
       if (!available(device) || (!device.on && change.on === undefined)) {
@@ -139,22 +153,29 @@ function dashboard(roster, plan) {
       requests.set(requestId, request);
       socket.send(JSON.stringify({ requestId, id, revision, expires, change }));
     }
-    feedback = requests.size ? 'Pending' : summary(batch);
+    feedback = requests.size ? '' : summary(batch);
     refresh();
   }
 
   const controls = lightControls({
     member: device => !device.audio,
+    requiresPower: true,
     capabilities, available, pending,
     send: (device, change) => send([device], change),
     room: (lights, on) => send(lights, { on }),
   });
   const render = createView(root, roster, plan, {
     ...controls,
-    detail(node, reading, close) {
-      const update = controls.detail(node, reading, close);
-      reading.parentElement.after(detailStatus);
-      return update;
+    weather,
+    row(item) {
+      items.set(item.device.id, item);
+      return controls.row(item);
+    },
+    select({ view, node }) {
+      // A modal makes the rest of the document inert. Keep one live region.
+      if (view === 'device') node.querySelector('.card-header').after(indicator);
+      else if (view === 'overview') node.querySelector('.tools').append(indicator);
+      else root.querySelector('.bar-info').append(indicator);
     },
     pin(marker, device) {
       marker.disabled = !available(device);
@@ -168,6 +189,7 @@ function dashboard(roster, plan) {
   });
 
   function lost() {
+    updateWeather(null);
     freshUntil = 0;
     expires = undefined;
     model.disconnect();
@@ -181,15 +203,15 @@ function dashboard(roster, plan) {
       for (const request of requests.values()) clearTimeout(request.timer);
       render.destroy();
     },
-    state({ records, expires: deadline }) {
-      if (records === null || !Number.isSafeInteger(deadline) || deadline <= 0) return lost();
+    state({ records, expires: deadline, weather: reading }) {
+      updateWeather(reading);
       // Only the server interprets its deadline. Local timers measure elapsed time.
       expires = deadline;
       freshUntil = performance.now() + silence;
       received = true;
       model.replace(records);
       for (const record of records) {
-        const device = devices.get(record?.id);
+        const device = items.get(record?.id)?.device;
         if (!device || device.audio) continue;
         const next = profile(record, device.profile);
         if (device.profile !== next) dirty = true;
@@ -223,16 +245,20 @@ function clear() {
   detach();
   display?.destroy();
   display = null;
+  // Don't retain a detached card or a light name across sessions.
+  indicator.remove();
+  indicator.replaceChildren();
   root.hidden = indicator.hidden = true;
+  pairStatus.replaceChildren();
   pairing.hidden = false;
   form.reset();
 }
 
-function deny() {
+function endSession(reason = 'Invalid response. Pair again.') {
   clear();
   remember(null);
   form.hidden = false;
-  label(pairStatus, 'Access denied. Request a new code.');
+  label(pairStatus, reason);
   code.focus();
 }
 
@@ -250,7 +276,7 @@ function disconnected() {
 function connect(pair) {
   clearTimeout(timer);
   form.hidden = true;
-  label(pairStatus, 'Connecting…');
+  if (!display) pairStatus.replaceChildren(connecting);
   const channel = socket = new WebSocket('ws://127.0.0.1:47821/office');
   timer = setTimeout(disconnected, 10_000);
   let initialized = false;
@@ -258,33 +284,41 @@ function connect(pair) {
     channel.send(JSON.stringify(pair ? { pair } : { session }));
     pair = null;
   };
-  channel.onclose = event => event.code === 4403 ? deny() : disconnected();
+  channel.onclose = event => event.code === 4403 ? endSession('Access denied. Request a new code.') : disconnected();
   channel.onmessage = event => {
     let frame;
     try {
       frame = JSON.parse(event.data);
     } catch (error) {
-      if (error instanceof SyntaxError) return deny();
+      if (error instanceof SyntaxError) return endSession();
       throw error;
     }
     if (!initialized) {
       const roster = parseRoster(frame?.roster);
       if (frame?.type !== 'init' || !roster || roster.rooms.length !== 1 ||
           typeof frame.session !== 'string' || !frame.session ||
-          typeof frame.plan !== 'string' || !frame.plan.startsWith('data:image/svg+xml;base64,')) return deny();
+          typeof frame.plan !== 'string' || !frame.plan.startsWith('data:image/svg+xml;base64,')) return endSession();
       initialized = true;
       remember(frame.session);
       pairing.hidden = true;
       root.hidden = indicator.hidden = false;
       if (!display) {
-        label(indicator, 'Connecting…');
+        indicator.dataset.state = 'connecting';
+        indicator.replaceChildren(connecting);
         display = dashboard(roster, frame.plan);
       }
-    } else if (frame?.type === 'result') return display.result(frame);
-    else if (frame?.type === 'state' && (frame.records === null || Array.isArray(frame.records))) {
+    } else if (frame?.type === 'result') {
+      const { requestId, status } = frame;
+      if (!Number.isSafeInteger(requestId) || requestId <= 0 ||
+          (status !== 'accepted' && status !== 'rejected' && status !== 'uncertain')) return endSession();
+      return display.result(frame);
+    } else if (frame?.type === 'state') {
+      const { records, expires } = frame;
+      if (records === null && expires === null) display.lost();
+      else if (Array.isArray(records) && Number.isSafeInteger(expires) && expires > 0) display.state(frame);
+      else return endSession();
       delay = 1000;
-      display.state(frame);
-    } else return deny();
+    } else return endSession();
     clearTimeout(timer);
     timer = setTimeout(disconnected, silence);
   };

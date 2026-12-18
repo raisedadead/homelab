@@ -15,7 +15,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{Snapshot, scope::Target};
+use super::{Snapshot, Weather, scope::Target};
 use crate::{feed, hex};
 
 type Home = feed::Connection<TcpStream>;
@@ -323,14 +323,105 @@ fn patch(state: &mut Value, delta: &mut Value) -> Result<()> {
     Ok(())
 }
 
+// The watch may observe one visible Met source. It is never a command binding.
+fn met_source(entities: &[Entity]) -> Option<&str> {
+    let entry = only(entities.iter().filter(|e| {
+        e.platform == "met"
+            && e.entity_id.starts_with("weather.")
+            && e.disabled_by.is_null()
+            && e.hidden_by.is_null()
+    }))?;
+    let name = entry.entity_id.as_str();
+    only(entities.iter().filter(|e| e.entity_id == name))?;
+    (name.len() <= 255 && slug(name.strip_prefix("weather.")?)).then_some(name)
+}
+
+#[derive(Default)]
+struct Met {
+    condition: Option<&'static str>,
+    temperature: Option<f64>,
+    unit: Option<&'static str>,
+}
+
+impl Met {
+    fn update(&mut self, full: bool, value: &Value) {
+        if full {
+            *self = Self::default();
+        } else if let Some(removed) = value["-"].get("a") {
+            let Some(keys) = removed.as_array() else {
+                *self = Self::default();
+                return;
+            };
+            for key in keys {
+                match key.as_str() {
+                    Some("temperature") => self.temperature = None,
+                    Some("temperature_unit") => self.unit = None,
+                    _ => (),
+                }
+            }
+            if value.get("+").is_none() {
+                return;
+            }
+        }
+        let added = if full { value } else { &value["+"] };
+        if !added.is_object() || added.get("a").is_some_and(|attrs| !attrs.is_object()) {
+            *self = Self::default();
+            return;
+        }
+        if let Some(state) = added.get("s") {
+            self.condition = state.as_str().and_then(|s| {
+                Some(match s {
+                    "clear-night" => "Clear",
+                    "cloudy" => "Cloudy",
+                    "exceptional" => "Exceptional",
+                    "fog" => "Fog",
+                    "hail" => "Hail",
+                    "lightning" => "Lightning",
+                    "lightning-rainy" => "Thunderstorms",
+                    "partlycloudy" => "Partly cloudy",
+                    "pouring" => "Heavy rain",
+                    "rainy" => "Rain",
+                    "snowy" => "Snow",
+                    "snowy-rainy" => "Sleet",
+                    "sunny" => "Sunny",
+                    "windy" => "Windy",
+                    "windy-variant" => "Windy and cloudy",
+                    _ => return None,
+                })
+            });
+        }
+        if let Some(attrs) = added.get("a") {
+            if let Some(temp) = attrs.get("temperature") {
+                self.temperature = temp.as_f64();
+            }
+            if let Some(unit) = attrs.get("temperature_unit") {
+                self.unit = match unit.as_str() {
+                    Some("°C") => Some("°C"),
+                    Some("°F") => Some("°F"),
+                    _ => None,
+                };
+            }
+        }
+    }
+
+    fn reading(&self) -> Option<Weather> {
+        Some(Weather {
+            condition: self.condition?,
+            temperature: self.temperature?,
+            unit: self.unit?,
+        })
+    }
+}
+
 struct Subscription {
     home: Home,
     user: String,
     bindings: Vec<Binding>,
+    weather: Option<(String, Met)>,
 }
 
 impl Subscription {
-    async fn open(targets: &[Target]) -> Result<Self> {
+    async fn open(targets: &[Target], watch: bool) -> Result<Self> {
         let mut home = Home::open(TcpStream::connect((Ipv4Addr::LOCALHOST, 8123))).await?;
         let user = account(&mut home, 1).await?;
         // Listen before resolving. Any registry event invalidates the whole binding set,
@@ -342,7 +433,7 @@ impl Subscription {
             home.request::<()>(json!({"id":id,"type":"subscribe_events","event_type":event}))
                 .await?;
         }
-        let mut bindings = {
+        let (mut bindings, weather) = {
             let devices: Vec<Device> = home
                 .request(json!({"id":4,"type":"config/device_registry/list"}))
                 .await?
@@ -351,7 +442,12 @@ impl Subscription {
                 .request(json!({"id":5,"type":"config/entity_registry/list"}))
                 .await?
                 .context("missing entities")?;
-            resolve(targets, &entities, &devices)
+            let weather = if watch {
+                met_source(&entities).map(|name| (name.to_owned(), Met::default()))
+            } else {
+                None
+            };
+            (resolve(targets, &entities, &devices), weather)
         };
         // Partial registry rows omit the device class. Never subscribe to discover it.
         if let Some(index) = bindings.iter().position(|b| targets[b.index].audio) {
@@ -368,14 +464,16 @@ impl Subscription {
             home,
             user,
             bindings,
+            weather,
         };
         // Empty entity_ids means the entire home. With no match wait only for registry events.
-        if !session.bindings.is_empty() {
-            let names: Vec<_> = session
-                .bindings
-                .iter()
-                .map(|b| &b.entity.entity_id)
-                .collect();
+        let names: Vec<_> = session
+            .bindings
+            .iter()
+            .map(|b| &b.entity.entity_id)
+            .chain(session.weather.iter().map(|(name, _)| name))
+            .collect();
+        if !names.is_empty() {
             session
                 .home
                 .request::<()>(json!({"id":STATES,"type":"subscribe_entities",
@@ -396,18 +494,30 @@ impl Subscription {
             .get_mut("event")
             .and_then(Value::as_object_mut)
             .context("invalid event")?;
-        // Re-resolve removals, including same-name replacements, before accepting new data.
-        ensure!(
-            event.len() == 1 && !event.contains_key("r"),
-            "invalidated state"
-        );
+        ensure!(event.len() == 1, "invalidated state");
         let full = event.contains_key("a");
         ensure!(!initial || full, "missing initial state");
+        // Only a weather-only removal can leave all command bindings intact.
+        if let Some(removed) = event.get("r") {
+            let (name, met) = self.weather.as_mut().context("invalidated state")?;
+            ensure!(
+                matches!(removed.as_array().map(Vec::as_slice), Some([id]) if id == name.as_str()),
+                "invalidated state"
+            );
+            *met = Met::default();
+            return Ok(());
+        }
         let updates = event
             .get_mut(if full { "a" } else { "c" })
             .and_then(Value::as_object_mut)
             .context("invalid update")?;
         for (name, value) in updates {
+            if let Some((source, met)) = &mut self.weather
+                && source == name
+            {
+                met.update(full, value);
+                continue;
+            }
             let binding = self
                 .bindings
                 .iter_mut()
@@ -429,7 +539,7 @@ impl Subscription {
 }
 
 async fn stream(targets: &[Target], tx: &Sender<Option<Snapshot>>) -> Result<()> {
-    let mut session = timeout(Duration::from_secs(15), Subscription::open(targets)).await??;
+    let mut session = timeout(Duration::from_secs(15), Subscription::open(targets, true)).await??;
     // watch can coalesce a disconnect and recovery into one update.
     let since = Instant::now();
     loop {
@@ -445,7 +555,12 @@ async fn stream(targets: &[Target], tx: &Sender<Option<Snapshot>>) -> Result<()>
                     .unwrap_or_else(|| json!({"id":target.id,"availability":"unavailable"}))
             })
             .collect();
-        tx.send_replace(Some(Snapshot { since, rows }));
+        let weather = session.weather.as_ref().and_then(|(_, met)| met.reading());
+        tx.send_replace(Some(Snapshot {
+            since,
+            rows,
+            weather,
+        }));
         session.update(false).await?;
     }
 }
@@ -553,7 +668,7 @@ pub(super) async fn apply(
     }
     let mut attempted = false;
     let result = timeout_at(deadline, async {
-        let mut session = Subscription::open(std::slice::from_ref(target)).await?;
+        let mut session = Subscription::open(std::slice::from_ref(target), false).await?;
         let binding = session.bindings.first().context("missing light")?;
         let record = reading(target, binding, &session.user).context("missing reading")?;
         ensure!(record["revision"] == revision, "stale request");
@@ -610,6 +725,56 @@ mod tests {
             }),
         };
         Ok((target, binding))
+    }
+
+    #[test]
+    fn weather_requires_one_visible_met_source() -> Result<()> {
+        let (_, mut binding) = fixture()?;
+        binding.entity.entity_id = "weather.one".into();
+        binding.entity.platform = "met".into();
+        let mut entries = [binding.entity.clone(), binding.entity];
+        entries[1].entity_id = "weather.two".into();
+        assert_eq!(met_source(&entries), None);
+        entries[1].hidden_by = json!("user");
+        assert_eq!(met_source(&entries), Some("weather.one"));
+        entries[0].disabled_by = json!("user");
+        assert_eq!(met_source(&entries), None);
+        entries[1].hidden_by = Value::Null;
+        entries[1].platform = "other".into();
+        assert_eq!(met_source(&entries), None);
+        Ok(())
+    }
+
+    #[test]
+    fn weather_keeps_only_public_conditions_and_tracks_attribute_removals() {
+        let mut met = Met::default();
+        met.update(
+            true,
+            &json!({"s":"partlycloudy","c":"private","a":{
+                "temperature":0,"temperature_unit":"°C","friendly_name":"private",
+                "latitude":1,"forecast":[{"condition":"private"}]
+            }}),
+        );
+        assert_eq!(
+            json!(met.reading()),
+            json!({"condition":"Partly cloudy","temperature":0.0,"unit":"°C"})
+        );
+        met.update(false, &json!({"+":{"s":"snowy","a":{"temperature":-3.5}}}));
+        assert_eq!(
+            json!(met.reading()),
+            json!({"condition":"Snow","temperature":-3.5,"unit":"°C"})
+        );
+        met.update(false, &json!({"-":{"a":["temperature"]}}));
+        assert!(met.reading().is_none());
+        met.update(
+            false,
+            &json!({"+":{"a":{"temperature":12,"temperature_unit":"°F"}}}),
+        );
+        assert_eq!(json!(met.reading())["unit"], "°F");
+        for state in ["unavailable", "unknown", "private"] {
+            met.update(false, &json!({"+":{"s":state}}));
+            assert!(met.reading().is_none());
+        }
     }
 
     #[test]

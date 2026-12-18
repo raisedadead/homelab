@@ -270,7 +270,7 @@ async function journey(config) {
     assert.equal(await page.locator('[data-device]').count(), 2);
     assert.equal(await marker.getAttribute('data-pin'), arc);
     await noControls();
-    step = `pin detail, Back and Clock at ${viewport.width}px`;
+    step = `pin detail, Back and screensaver at ${viewport.width}px`;
     await press(marker);
     await card.getByText('80%', { exact: true }).waitFor();
     await noControls();
@@ -286,7 +286,7 @@ async function journey(config) {
     await view('devices');
     await press(row);
     await card.waitFor();
-    await press(link('Clock'));
+    await press(link('Back to screensaver'));
     await view('overview');
   }
 
@@ -377,7 +377,7 @@ async function journey(config) {
       assert.ok(await device.evaluate(node => node === document.activeElement));
       await reopened.keyboard.press('Enter');
       await detail.waitFor();
-      await press(viewer.getByRole('link', { name: 'Clock' }));
+      await press(viewer.getByRole('link', { name: 'Back to screensaver', exact: true }));
     }
   }
   await change('revoke');

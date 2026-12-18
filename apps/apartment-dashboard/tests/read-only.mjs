@@ -55,12 +55,12 @@ async function targets(page, description) {
 }
 
 const focused = locator => locator.evaluate(el => el === document.activeElement);
-const clock = scope => scope.getByRole('link', { name: 'Clock', exact: true });
+const screensaver = scope => scope.getByRole('link', { name: 'Back to screensaver', exact: true });
 
 async function daylight(page) {
   assert.equal(await page.locator('#stage a[href="#overview"]').count(), 1);
-  assert.equal(await page.getByRole('link', { name: 'Back' }).count(), 0);
-  await clock(page).tap();
+  assert.equal(await page.getByRole('link', { name: 'Back', exact: true }).count(), 0);
+  await screensaver(page).tap();
   await page.locator('[data-view=overview]').waitFor();
   assert.equal(new URL(page.url()).hash, '#overview');
   assert.ok(await focused(page.locator('.page')));
@@ -182,7 +182,7 @@ try {
   await daylight(real);
   await real.goBack();
   await view('devices');
-  assert.ok(await focused(clock(real)));
+  assert.ok(await focused(screensaver(real)));
   const active = await real.evaluate(() => window.displayHealth());
   assert.ok(Number.isInteger(active.ageSeconds) && active.ageSeconds >= 0);
   assert.deepEqual(active, { version: 1, route: 'devices', connection: 'connected', ageSeconds: active.ageSeconds });
@@ -235,13 +235,13 @@ try {
   const detail = offline.getByRole('dialog');
   assert.ok(await focused(detail.getByRole('button', { name: 'Close' })));
   await offline.keyboard.press('Shift+Tab');
-  assert.ok(await focused(clock(detail)));
+  assert.ok(await focused(screensaver(detail)));
   await offline.keyboard.press('Enter');
   await offline.locator('[data-view=overview]').waitFor();
   await offline.keyboard.press('Escape');
   await offline.goBack();
   await detail.waitFor();
-  assert.ok(await focused(clock(detail)));
+  assert.ok(await focused(screensaver(detail)));
   assert.equal(await offline.locator('[data-active-room]').getAttribute('data-active-room'), 'one');
   await offline.keyboard.press('Escape');
   await offline.locator('[data-view=plan]').waitFor();

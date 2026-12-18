@@ -72,10 +72,13 @@ try {
   await scenario('timeout');
   await room.tap();
   await page.clock.runFor(350);
-  assert.match(await room.innerText(), /1 pending/);
+  assert.equal(await room.getAttribute('aria-busy'), 'true');
+  assert.equal(await first.getAttribute('aria-busy'), 'true');
+  assert.equal(await powers.nth(1).getAttribute('aria-busy'), 'false');
   assert.deepEqual(await states(), ['false', 'true'], 'A slow light must not hide confirmed neighbours');
   await page.clock.runFor(1500);
   assert.match(await status.innerText(), /1 of 2 confirmed.*timed out/);
+  assert.equal(await room.getAttribute('aria-busy'), 'false');
   await fit();
   await scenario('unavailable');
   assert.ok(await first.isDisabled());
@@ -91,7 +94,7 @@ try {
   await page.getByRole('button', { name: 'Close', exact: true }).tap();
   await page.locator('[data-view=plan]').waitFor();
   assert.ok(await room.isVisible() && await room.isDisabled());
-  assert.match(await page.locator('[data-active-room] .summary').innerText(), /2 unavailable/);
+  assert.equal(await rows.locator('[data-device][data-state=unavailable]').count(), 2);
   await fit();
   await scenario('recover');
   assert.ok(await room.isEnabled());

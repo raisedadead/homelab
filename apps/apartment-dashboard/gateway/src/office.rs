@@ -51,9 +51,17 @@ const CSP: HeaderValue = HeaderValue::from_static(
      frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
 );
 
+#[derive(Serialize)]
+struct Weather {
+    condition: &'static str,
+    temperature: f64,
+    unit: &'static str,
+}
+
 struct Snapshot {
     since: Instant,
     rows: Vec<Value>,
+    weather: Option<Weather>,
 }
 
 type Records = watch::Receiver<Option<Snapshot>>;
@@ -167,6 +175,8 @@ enum Packet<'a> {
     },
     State {
         records: Option<&'a [Value]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        weather: Option<&'a Weather>,
         expires: Option<u64>,
     },
     Result {
@@ -200,6 +210,7 @@ impl Lease {
         };
         Packet::State {
             records: snapshot.as_ref().map(|s| s.rows.as_slice()),
+            weather: snapshot.as_ref().and_then(|s| s.weather.as_ref()),
             expires: self.issued,
         }
         .message()
@@ -470,6 +481,29 @@ impl Office {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_disappears_from_state_on_disconnect() -> Result<()> {
+        let start = Instant::now();
+        let mut lease = Lease {
+            start,
+            issued: None,
+        };
+        let snapshot = Some(Snapshot {
+            since: start,
+            rows: vec![],
+            weather: Some(Weather {
+                condition: "Cloudy",
+                temperature: 0.0,
+                unit: "°C",
+            }),
+        });
+        let state: Value = serde_json::from_str(lease.state(&snapshot)?.to_text()?)?;
+        assert_eq!(state["weather"]["condition"], "Cloudy");
+        let offline: Value = serde_json::from_str(lease.state(&None)?.to_text()?)?;
+        assert!(offline.get("weather").is_none());
+        Ok(())
+    }
 
     #[test]
     fn lease_ends_at_the_original_monotonic_deadline() {

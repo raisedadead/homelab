@@ -10,6 +10,9 @@ const symbols = {
   home: icon('home'),
   photo: drawing('M2 4H22V20H2ZM5 7H19V17H5ZM5 16L10 11L14 15L16 13L19 16M15 10H15.5'),
   clock: drawing('M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 6V12L16 14'),
+  screensaver: drawing(
+    'M3 11V6Q3 4 5 4H20Q22 4 22 6V17Q22 19 20 19H14M10 14L15 9L22 16M9 8.5A1.5 1.5 0 1 1 6 8.5A1.5 1.5 0 1 1 9 8.5M11 18H2M6 14L2 18L6 22',
+  ),
   devices: icon('list'),
   frame: drawing('M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM5 7H19V17H5Z'),
   close: icon('close'),

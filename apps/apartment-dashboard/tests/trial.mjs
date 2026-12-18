@@ -187,10 +187,10 @@ try {
   }
 
   await pinLink.tap();
-  await card.getByRole('link', { name: 'Clock', exact: true }).press('Enter');
+  await card.getByRole('link', { name: 'Back to screensaver', exact: true }).press('Enter');
   await page.locator('[data-view=overview]').waitFor();
   assert.deepEqual(commands.slice(2).map(request => request.requestId), ['other', 'level'],
-    'Opening cards, closing them and returning to Clock must not send commands');
+    'Opening cards, closing them and returning to the screensaver must not send commands');
   await change('revoke');
   await page.locator('#connection[data-state="denied"]').waitFor();
   assert.equal(await page.locator('#stage').innerText(), '');

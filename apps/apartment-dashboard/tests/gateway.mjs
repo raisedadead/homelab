@@ -87,7 +87,7 @@ try {
   assert.ok(await frame.locator('[data-device]').first().evaluate(el => el === document.activeElement));
   await page.evaluate(() => history.forward());
   const card = frame.getByRole('dialog');
-  await card.getByRole('link', { name: 'Clock', exact: true }).tap();
+  await card.getByRole('link', { name: 'Back to screensaver', exact: true }).tap();
   await frame.locator('[data-view=overview]').waitFor();
   await page.evaluate(() => history.back());
   await card.waitFor();

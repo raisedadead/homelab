@@ -1,3 +1,5 @@
+:root { --notice: env(safe-area-inset-top); }
+
 #pairing {
   display: grid;
   align-content: center;
@@ -7,7 +9,6 @@
   padding-block: var(--inset);
 }
 #pairing h1 { margin-bottom: .8em; font-weight: 550; }
-#hint { margin-top: .25em; color: var(--muted); font-size: .95rem; }
 #pairing input, #pairing button {
   width: 100%;
   min-height: 48px;
@@ -19,11 +20,50 @@
 #pairing input { display: block; color: inherit; background: transparent; border: 1px solid var(--muted); }
 #pairing input:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 #pairing button { gap: .4em; background: var(--accent); color: var(--on-accent); font-weight: 600; }
-#pairing button:disabled { opacity: .65; cursor: progress; }
-#pair-status { min-height: 2.6em; }
-.detail output { display: block; margin-block: .5em; font-size: .94em; color: var(--muted); }
-#connection[data-state="stale"] ~ #stage .detail output { color: var(--accent); font-weight: 600; }
-@media (max-width: 32rem) {
-  :root { --notice: calc(44px + env(safe-area-inset-top)); }
-  #connection { display: grid; align-content: center; white-space: normal; line-height: 1.35; }
+#pair-status { min-height: 2.6em; color: var(--accent); }
+#connecting { max-width: 100%; accent-color: var(--accent); }
+
+/* Use the date's place in the clock or navigation, not a second bar. */
+#stage #connection {
+  position: static;
+  height: auto;
+  padding: 0;
+  color: var(--accent);
+  background: none;
+  font: 600 max(.9375rem, .93em)/1.3 system-ui, sans-serif;
+  text-align: start;
+  white-space: normal;
+  overflow: visible;
+}
+#stage #connection:empty { position: absolute; width: 0; height: 0; }
+.tools:has(#connection:not(:empty)) p,
+.bar-info:has(#connection:not(:empty)) .date { display: none; }
+.bar-info { min-height: max(var(--control), 3.1em); align-content: center; }
+.bar-info:has(#connection:not(:empty)) {
+  max-height: max(var(--control), 3.1em);
+  overflow: auto;
+  align-content: safe center;
+}
+.bar-info #connection { order: -1; }
+
+/* Leave the controls in place even when a change fails mid-gesture.
+   The message stays visible while the settings scroll. */
+.detail {
+  --clearance: 3rem;
+  max-height: calc(var(--screen) - 2 * var(--clearance) - env(safe-area-inset-bottom));
+}
+#stage .detail #connection:not(:empty) {
+  position: fixed;
+  inset: calc(var(--notice) + .25rem) var(--gutter) auto;
+  width: fit-content;
+  max-height: calc(var(--clearance) - .5rem);
+  overflow: auto;
+  margin-inline: auto;
+  padding: .35em .75em;
+  border-radius: .75em;
+  text-align: center;
+  background: var(--panel);
+}
+@media (max-width: 40rem) {
+  .detail { --clearance: 4.75rem; }
 }

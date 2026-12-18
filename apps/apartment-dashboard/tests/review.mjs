@@ -39,6 +39,28 @@ try {
   const card = page.locator('.detail[open]');
   const power = page.locator('.detail [data-power]');
   const level = page.locator('.detail [data-setting=brightness]');
+  const brightness = card.locator('.light-brightness .light-value');
+  // Capture the pending reading in the page, even if confirmation beats the next round trip.
+  const observePending = target => target.evaluateHandle(node => {
+    const sample = {};
+    const observer = new MutationObserver(() => {
+      if (node.getAttribute('aria-busy') !== 'true') return;
+      sample.pressed = node.getAttribute('aria-pressed');
+      observer.disconnect();
+    });
+    observer.observe(node, { attributeFilter: ['aria-busy'] });
+    return sample;
+  });
+  const checkPending = async (sample, expected) => {
+    const { pressed } = await sample.jsonValue();
+    await sample.dispose();
+    check(pressed === expected);
+  };
+  const expectLevel = async (value, pending) => {
+    await card.locator('[data-power][aria-busy=false]').waitFor();
+    await checkPending(pending, 'true');
+    check(await brightness.isVisible() && await brightness.innerText() === `${value}%`);
+  };
   const temperature = page.locator('.detail [data-setting=kelvin]');
   const color = page.locator('.detail [data-setting=rgb]');
   const fit = async () => check(await stage.evaluate(root => {
@@ -82,7 +104,7 @@ try {
   await firstRoom.tap();
   await selected.waitFor();
   check(initial === await states());
-  check(!await page.getByRole('link', { name: 'Back' }).count());
+  check(!await page.getByRole('link', { name: 'Back', exact: true }).count());
   await page.goBack();
   await directory.waitFor();
   check(await firstRoom.evaluate(el => el === document.activeElement));
@@ -100,61 +122,90 @@ try {
   const mask = () => shade.evaluate(el => getComputedStyle(el).clipPath);
   const base = await mask();
   check(base !== 'none');
-  step = 'room masks and whole home';
-  await home.tap();
-  check(!await shade.isVisible() && initial === await states());
-  await firstRoom.tap();
-  check(await shade.isVisible() && await mask() === base);
-  const another = page.locator('.pin:not(.selected):visible').first();
-  const other = page.locator(`[data-pin="${await another.getAttribute('data-pin')}"]`);
-  const previous = await other.getAttribute('aria-pressed');
-  await other.tap();
-  check(await mask() !== base);
-  await changed(other, 'aria-pressed', previous);
-  step = 'pin power and confirmation';
-  const before = await pin.getAttribute('aria-pressed');
-  await pin.tap();
-  check(await pin.getAttribute('aria-busy') === 'true' && await pin.getAttribute('aria-pressed') === before);
-  await changed(pin, 'aria-pressed', before);
-  check(await mask() === base && (await pool.isVisible()) === (before !== 'true'));
-  if (before === 'true') {
-    await pin.tap();
-    await changed(pin, 'aria-pressed', 'false');
-  }
-  const open = async () => {
-    await page.locator(`[data-device="${first}"]`).tap();
-    await view('device');
-    check(await card.isVisible() && await selected.isVisible());
-    check(await card.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
-  };
   const back = async () => {
     await card.getByRole('button', { name: 'Close', exact: true }).tap();
     await view('plan');
   };
+  step = 'tap opens only the pin’s card';
+  await home.tap();
+  check(!await shade.isVisible() && initial === await states());
+  const directoryUrl = page.url();
+  const marker = page.locator('.pin:visible').first();
+  const id = await marker.getAttribute('data-pin');
+  await marker.tap();
+  await view('device');
+  check(await power.getAttribute('data-power') === id && await power.getAttribute('aria-busy') === 'false');
+  await back();
+  check(page.url() === directoryUrl && await directory.isVisible() && initial === await states());
+  await firstRoom.tap();
+  check(await shade.isVisible() && await mask() === base);
+  const roomUrl = page.url();
+  const roomId = await selected.getAttribute('data-active-room');
+  const sameRoom = async () => check(page.url() === roomUrl && !await card.isVisible() &&
+    await selected.getAttribute('data-active-room') === roomId && await mask() === base);
+  const pressPin = async target => {
+    const { x, y, width, height } = await target.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+  };
+  const hold = async target => {
+    const before = await target.getAttribute('aria-pressed');
+    const pending = await observePending(target);
+    await pressPin(target);
+    await page.waitForTimeout(550); // Cross the 500 ms hold threshold without releasing.
+    await sameRoom();
+    check(await target.getAttribute('aria-busy') === 'false' && await target.getAttribute('aria-pressed') === before);
+    await page.mouse.up();
+    await changed(target, 'aria-pressed', before);
+    await checkPending(pending, before);
+    await sameRoom();
+  };
+  step = 'drag cancels pin action';
+  await pressPin(pin);
+  await page.mouse.move(4, 4);
+  await page.mouse.up();
+  await sameRoom();
+  check(await pin.getAttribute('aria-busy') === 'false' && initial === await states());
+  step = 'hold toggles on release without changing rooms';
+  const other = page.locator('.pin:not(.selected):visible').first();
+  await hold(other);
+  const before = await pin.getAttribute('aria-pressed');
+  await hold(pin);
+  check((await pool.isVisible()) === (before !== 'true'));
+  if (before === 'true') await hold(pin);
+  const row = page.locator(`[data-device="${first}"]`);
+  const open = async () => {
+    await row.tap();
+    await view('device');
+    check(await card.isVisible() && await selected.isVisible());
+    check(await card.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
+  };
   await open();
-  const symbol = page.locator('.detail .symbol');
   const expectStyle = async (node, key, value) => page.waitForFunction(([el, k, expected]) =>
     el.style.getPropertyValue(k).trim().toLowerCase() === expected, [await node.elementHandle(), key, value]);
   step = 'brightness with committed feedback';
   for (const value of [8, 50, 100]) {
+    const pending = await observePending(power);
     await update(level, value);
-    await expectStyle(symbol, '--power', String(value / 100));
+    await expectLevel(value, pending);
   }
   step = 'native slider drag commits on release';
   const box = await level.boundingBox();
   const start = box.x + box.width * .9;
   const y = box.y + box.height / 2;
   await page.mouse.move(start, y);
+  const dragPending = await observePending(power);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * .26, y, { steps: 5 });
   check(await power.getAttribute('aria-busy') === 'false');
+  const dragged = await level.inputValue();
   await page.mouse.up();
-  await expectStyle(symbol, '--power', String(Number(await level.inputValue()) / 100));
+  await expectLevel(dragged, dragPending);
   step = 'warm and cool whites';
   await temperature.press('Home');
-  await expectStyle(symbol, '--light', '#ff9e49');
+  await expectStyle(level, '--light', '#ff9e49');
   await temperature.press('End');
-  await expectStyle(symbol, '--light', '#d0e7ff');
+  await expectStyle(level, '--light', '#d0e7ff');
   check(!/\d{4} K/.test(await card.innerText()));
   await card.locator('summary').tap();
   check(/\d{4} K/.test(await card.innerText()));
@@ -162,22 +213,22 @@ try {
   step = 'color across detail, list, marker and light spill';
   const swatch = page.locator('[data-swatch]').last();
   await swatch.tap();
-  await expectStyle(symbol, '--light', await swatch.getAttribute('data-swatch'));
-  check(await swatch.getAttribute('aria-pressed') === 'true');
+  await expectStyle(level, '--light', await swatch.getAttribute('data-swatch'));
+  check(await swatch.getAttribute('aria-pressed') === 'true' && await swatch.locator('svg').isVisible());
   await update(color, '#307ce5');
-  await expectStyle(symbol, '--light', '#307ce5');
+  await expectStyle(level, '--light', '#307ce5');
   check(!/#[a-f0-9]{6}/i.test(await card.innerText()));
   await card.locator('summary').tap();
   check(/#307ce5/i.test(await card.innerText()));
   await back();
-  check((await selected.innerText()).includes('Blue') && !/#[a-f0-9]{6}/i.test(await stage.innerText()));
+  await expectStyle(selected.locator('.light-row').filter({ has: row }).locator('[data-setting=brightness]'), '--light', '#307ce5');
+  check(!/#[a-f0-9]{6}/i.test(await stage.innerText()));
   await open();
   check(!await card.locator('details').evaluate(el => el.open));
   await page.mouse.click(4, 4);
   await view('plan');
   await expectStyle(pin, '--light', '#307ce5');
   await expectStyle(pool, '--light', '#307ce5');
-  await expectStyle(page.locator(`[data-device="${first}"]`), '--light', '#307ce5');
   check(await pool.evaluate(el => getComputedStyle(el.firstElementChild).clipPath !== 'none' &&
     getComputedStyle(el.firstElementChild).backgroundImage.includes('radial-gradient') && !el.getAnimations({ subtree: true }).length));
   step = 'stale light and recovery';
@@ -255,7 +306,7 @@ try {
     }
   }
 
-  step = 'list-only control and direct Clock shortcut';
+  step = 'list-only control and direct screensaver shortcut';
   await page.locator('a[href="#devices"]').first().tap();
   await view('devices');
   const missing = await page.locator('.list [data-power]').evaluateAll((nodes, keys) =>
@@ -265,7 +316,7 @@ try {
   await extra.press('Space');
   await changed(extra, 'aria-pressed', old);
   await page.locator(`[data-device="${missing}"]`).tap();
-  await card.getByRole('link', { name: 'Clock', exact: true }).tap();
+  await card.getByRole('link', { name: 'Back to screensaver', exact: true }).tap();
   await view('overview');
   check(!await card.isVisible() && await page.locator('#connection .scenarios').isVisible());
   await page.goBack();
@@ -273,14 +324,14 @@ try {
   await page.keyboard.press('Escape');
   await view('devices');
   check(await extra.getAttribute('aria-pressed') !== old);
-  await page.getByRole('link', { name: 'Clock', exact: true }).tap();
+  await page.getByRole('link', { name: 'Back to screensaver', exact: true }).tap();
   await view('overview');
   check(JSON.stringify(await roomIcons()) === JSON.stringify(icons));
   check(await page.locator('.rooms .room').evaluateAll(nodes => nodes.every(node => {
     const name = node.querySelector('strong').getBoundingClientRect();
-    const reading = node.querySelector('.value').getBoundingClientRect();
+    const icon = node.querySelector('svg').getBoundingClientRect();
 
-    return name.width >= 80 && reading.top >= name.bottom;
+    return name.width >= 80 && name.left >= icon.right && name.right <= node.getBoundingClientRect().right + 1;
   })));
   await fit();
   await home.tap();

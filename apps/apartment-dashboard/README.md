@@ -6,10 +6,11 @@ Office controls selected lights through Home Assistant. One Docker Compose servi
 
 **Requires a verified release with Office support.** A read-only image cannot control lights.
 
-**How to use Office:** Open the Atlas floor plan or list and select a light for its controls. Choose Light, Dark or Auto. **Clock** returns to the Daylight clock, as does 90 seconds of inactivity.
+**How to use Office:** Tap a light on the Atlas floor plan or its name in the list to open its controls. To switch a light on or off without opening the card, hold its map pin for at least half a second, then release.
 
-- Check for live readings. Stale or unavailable does not mean off. Turn an off light **On** explicitly before adjusting brightness, white temperature (Kelvin) or RGB where supported.
-- Office power targets available lights only. Check which changed, which were already in the requested state and which remain unconfirmed. Acknowledgement alone is not proof. After Home Assistant reconnects, commands must not replay. Check fresh readings before acting again.
+- Stale or unavailable does not mean off. Turn the light on before adjusting brightness, white temperature (Kelvin) or RGB. The dimmer stays in place when off. Its fill shows the reported colour when available.
+- Choose Light, Dark or Auto. The header shows local time and date. While connected, it also shows current conditions and temperature if exactly one visible, enabled Home Assistant Met source provides a valid reading. Tap **Back to screensaver** or wait 90 seconds without interacting to return to the Daylight clock.
+- The room power button is centred below the light list and targets available lights only. Check which changed, which were already in the requested state and which remain unconfirmed. Acknowledgement alone is not proof. After Home Assistant reconnects, commands must not replay. Check fresh readings before acting again.
 
 ### Prepare a future Office installation
 
@@ -89,7 +90,7 @@ review=$(mktemp -d)
 open "$review/index.html"
 ```
 
-**Home** shows the whole apartment. Choose a room or use the list to find lights without map pins. Tap a light on the map or use its switch. Room changes stay pending until the simulation responds. A partial result means only some lights changed. Tap a name for its control card, **Details** for exact colour readings and **X** to close in place. **Clock** opens the quiet screen directly. Browser Back and Forward still work.
+**Home** shows the whole apartment. Choose a room or use the list to find lights without map pins. Tap a pin or a light’s name to open its card. Choose **Details** for exact colour readings and **X** to close. To switch a light on or off, use its switch or hold its pin for at least half a second, then release. Room changes stay pending until the simulation responds. A partial result means only some lights changed. Tap **Back to screensaver** to return to the Daylight clock. Browser Back and Forward still work.
 
 Choose **Light**, **Dark** or **Auto** under **Appearance**. Auto uses Light from 07:00 until 22:00 local time and Dark otherwise. This does not change screen brightness or sleep.
 

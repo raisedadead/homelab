@@ -79,7 +79,7 @@ try {
   const connected = state => display.locator(`#connection[data-state="${state}"]`).waitFor();
   const view = name => display.locator(`#stage[data-view="${name}"]`).waitFor();
   const card = display.getByRole('dialog', { name: 'Arc', exact: true });
-  const clock = surface => surface.getByRole('link', { name: 'Clock', exact: true });
+  const screensaver = surface => surface.getByRole('link', { name: 'Back to screensaver', exact: true });
   const native = page.locator('hui-entities-card').getByText('Native lamp', { exact: true });
   const direct = display.getByRole('link', { name: 'Open display directly' });
   const picker = display.getByRole('combobox', { name: 'Appearance' });
@@ -130,8 +130,8 @@ try {
     else assert.equal(await picker.inputValue(), 'dark');
     assert.equal(await display.locator('html').getAttribute('data-theme'), 'night');
 
-    step = `Clock, room and browser Back at ${viewport.width}px`;
-    await press(clock(display));
+    step = `screensaver, room and browser Back at ${viewport.width}px`;
+    await press(screensaver(display));
     await view('overview');
     await press(display.locator('[data-room="one"]'));
     await view('plan');
@@ -145,7 +145,7 @@ try {
     await press(display.getByRole('link', { name: 'All devices' }));
     await view('devices');
     await press(row);
-    await press(clock(card));
+    await press(screensaver(card));
     await view('overview');
     await press(display.getByRole('link', { name: 'Home', exact: true }));
     await display.locator('[data-pin]:visible').waitFor();
@@ -185,4 +185,4 @@ try {
   assert.equal(status, 0, 'HA sidebar lab did not stop cleanly');
 }
 
-console.log('PASS: isolated HA Webpage sidebar, pairing, laptop and phone Clock, X, Back, appearance, live HA, loss, recovery, revocation and independent native navigation');
+console.log('PASS: isolated HA Webpage sidebar, pairing, laptop and phone screensaver, X, Back, appearance, live HA, loss, recovery, revocation and independent native navigation');

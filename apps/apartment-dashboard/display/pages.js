@@ -49,13 +49,10 @@ function reading(device, showLevel = true) {
 
   if (device.audio) return [text, device.level == null ? '' : `Volume ${percent(device.level)}`,
     device.muted ? 'Muted' : ''].filter(Boolean).join(' · ');
-  if (!device.on) return text;
-  const color = tone(device);
-  return text + (!showLevel || device.level == null ? '' : ` · ${percent(device.level)}`) + (color ? ` · ${color}` : '');
+  return device.on && showLevel && device.level != null ? `${text} · ${percent(device.level)}` : text;
 }
 
-function summary(items) {
-  if (!items.length) return 'No devices';
+function summary(node, items) {
   let lights = 0, playing = 0, off = 0, unknown = 0, unavailable = 0;
   for (const { device } of items) {
     if (device.availability === 'unavailable') unavailable++;
@@ -70,18 +67,34 @@ function summary(items) {
   else if (off) parts.push(off === 1 ? 'Light off' : 'Lights off');
 
   if (playing) parts.push('Playing');
-  if (unavailable) parts.push(`${unavailable} unavailable`);
-  if (unknown) parts.push(`${unknown} unknown`);
-  return parts.join(' · ') || 'Not playing';
+  const issues = [];
+  if (!items.length) issues.push('No devices');
+  if (unavailable) issues.push(`${unavailable} unavailable`);
+  if (unknown) issues.push(`${unknown} unknown`);
+  if (!parts.length && !issues.length) parts.push('Not playing');
+
+  label(node.firstChild, parts.join(' · ') + (parts.length && issues.length ? ' · ' : ''));
+  label(node.lastChild, issues.join(' · '));
+  node.classList.toggle('visually-hidden', !issues.length);
 }
 
-function paint(node, device) {
+function summaryNode(tag, className) {
+  const node = element(tag, className);
+  node.append(element('span', 'visually-hidden'), element('span', ''));
+  return node;
+}
+
+function reportState(node, device) {
   const lit = device.availability === 'available' && device.on === true;
   node.classList.toggle('lit', lit);
   node.classList.toggle('uncertain', device.availability !== 'available' || device.on == null);
   node.dataset.state = device.availability === 'unavailable' ? 'unavailable'
     : device.on == null ? 'unknown' : lit ? 'on' : 'off';
-  if (lit && !device.audio) {
+  return lit;
+}
+
+function paint(node, device) {
+  if (reportState(node, device) && !device.audio) {
     node.style.setProperty('--light', device.color || '#fff0cf');
     node.style.setProperty('--power', (device.level ?? 100) / 100);
   } else {
@@ -106,13 +119,8 @@ function floorPlan(plan, routes, groups, planUrl, signal, widgets) {
 
     if (widgets?.toggle) {
       marker.innerHTML = icon(fixture(item.device));
-      marker.onclick = () => {
-        if (item.group !== selected) {
-          item.group.open(marker);
-          marker.focus({ preventScroll: true });
-        }
-        widgets.toggle(item.device);
-      };
+      marker.setAttribute('aria-haspopup', 'dialog');
+      marker.setAttribute('aria-description', 'Press and hold to toggle');
     }
     marker.dataset.pin = id;
     const spot = element('div', 'spot');
@@ -163,11 +171,12 @@ function floorPlan(plan, routes, groups, planUrl, signal, widgets) {
       fit();
     },
     render() {
-      for (const { marker, pool, item: { device, group } } of markers) {
+      for (const { marker, pool, item: { device, group, name } } of markers) {
         widgets?.pin?.(marker, device);
-        const text = `${group.name} · ${device.name} · ${reading(device)}`;
-        if (marker.title === text) continue;
-        marker.title = text;
+        const color = device.on && device.color ? ` · ${tone(device)}` : '';
+        const text = `${group.name} · ${name} · ${reading(device)}${color}`;
+        if (marker.getAttribute('aria-label') === text &&
+            (!color || marker.style.getPropertyValue('--light') === device.color)) continue;
         marker.setAttribute('aria-label', text);
         paint(marker, device);
         paint(pool, device);
@@ -187,7 +196,6 @@ function deviceCard(widgets) {
   // Cross-origin frames cannot autofocus. The view handles in-frame interaction.
   close.autofocus = self === top;
   close.onclick = () => node.close();
-  const location = element('p', 'location');
   const title = element('h2', '');
   title.id = 'device-title';
   const symbol = element('div', 'symbol');
@@ -199,49 +207,60 @@ function deviceCard(widgets) {
   const mode = element('dd', '');
   metrics.append(levelName, level, modeName, mode);
   const names = element('div', 'card-names');
-  names.append(location, title);
+  names.append(title);
   header.append(symbol, names, close);
   node.append(header, status, metrics);
   const controls = widgets?.detail?.(node, status, close);
   const details = element('details', 'technical');
   const disclosure = element('summary', '', 'Details');
   disclosure.insertAdjacentHTML('afterbegin', icon('next'));
+  const location = element('p', '');
   const precise = element('p', '');
-  details.append(disclosure, precise);
+  details.append(disclosure, location, precise);
   node.append(details);
   return {
     node,
-    select({ device, group }) {
+    select({ device, group, name, sharedName }) {
       details.open = false;
-      location.textContent = group.name;
-      title.textContent = device.name;
+      location.textContent = `Room · ${group.name}`;
+      title.textContent = sharedName ? `${name} · ${group.name}` : name;
+      if (sharedName) node.removeAttribute('aria-description');
+      else node.setAttribute('aria-description', group.name);
       symbol.innerHTML = icon(fixture(device));
       levelName.textContent = device.audio ? 'Volume' : 'Brightness';
     },
     render(device) {
-      paint(symbol, device);
       controls?.(device);
       label(status, state(device));
       const available = device.availability === 'available';
       const lit = available && !device.audio && device.on;
-      details.hidden = !lit || !(device.kelvin || device.color);
+      details.hidden = device.audio;
+      precise.hidden = !lit || !device.color;
 
-      if (!details.hidden) {
+      if (!precise.hidden) {
         label(precise, device.kelvin ? `Temperature · ${device.kelvin} K` : `Colour · ${device.color.toUpperCase()}`);
       }
 
       level.hidden = levelName.hidden = device.audio ? !available : !lit || device.level == null;
-      mode.hidden = modeName.hidden = device.audio ? !available : details.hidden;
+      mode.hidden = modeName.hidden = device.audio ? !available : precise.hidden;
       metrics.hidden = level.hidden && mode.hidden;
       if (!level.hidden) label(level, percent(device.level));
       if (!mode.hidden) {
-        label(modeName, device.audio ? 'Sound' : device.kelvin ? 'White light' : 'Colour');
-        label(mode, device.audio ? mute(device.muted) : tone(device));
-        mode.classList.toggle('swatch', !device.audio);
-        if (!device.audio) mode.style.setProperty('--light', device.color);
+        label(modeName, device.audio ? 'Sound' : 'Colour');
+        if (device.audio) label(mode, mute(device.muted));
+        else {
+          if (!mode.firstElementChild) mode.replaceChildren(element('span', 'swatch'));
+          swatch(mode.firstElementChild, device);
+        }
       }
     },
   };
+}
+
+function swatch(node, device) {
+  node.style.setProperty('--light', device.color);
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', tone(device));
 }
 
 function deviceRow(device, group, detail) {
@@ -250,18 +269,31 @@ function deviceRow(device, group, detail) {
   row.setAttribute('aria-haspopup', 'dialog');
   row.dataset.device = device.id;
   const value = element('span', 'value');
-  row.append(element('strong', '', device.name), value);
+  const title = element('strong', '', device.name);
+  row.append(title, value);
   row.insertAdjacentHTML('beforeend', icon('next'));
   const entry = element('li', '');
   entry.append(row);
-  return { view: 'device', path, node: detail, name: device.name, device, group, entry, row, value };
+  return { view: 'device', path, node: detail, name: device.name, device, group, entry, row, title, value };
 }
 
 function renderRows(group) {
-  for (const { device, value, row, entry, controls } of group.items) {
+  for (const { device, value, row, title, entry, controls } of group.items) {
     controls?.();
-    label(value, reading(device, !entry.classList.contains('light-dimmer')));
-    paint(row, device);
+    const lit = reportState(row, device);
+    const dimmer = entry.classList.contains('light-dimmer');
+    const switched = entry.classList.contains('light-row') && !row.classList.contains('uncertain');
+    const levelOnly = switched && !dimmer && lit && device.level != null;
+    label(value, levelOnly ? percent(device.level) : reading(device, !dimmer));
+    value.classList.toggle('visually-hidden', switched && !levelOnly);
+    const color = lit && !device.audio && device.color;
+    const coloredRail = color && dimmer && device.level != null;
+    if (color && !coloredRail) {
+      if (!title.firstElementChild) title.append(element('span', 'swatch'));
+      swatch(title.firstElementChild, device);
+    } else title.firstElementChild?.remove();
+    if (coloredRail) row.setAttribute('aria-description', tone(device));
+    else row.removeAttribute('aria-description');
   }
 }
 
@@ -281,10 +313,10 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
   choices.setAttribute('aria-label', 'Choose a room');
   const panel = element('section', 'panel');
   const heading = element('h1', '');
-  const count = element('p', 'summary');
+  const count = summaryNode('p', 'summary');
   const list = element('ul', 'list');
   panel.append(heading, count, list);
-  const roomControls = widgets?.room?.(panel, heading);
+  const roomControls = widgets?.room?.(panel);
   const catalog = element('section', 'catalog');
   const sections = element('div', 'sections');
   catalog.append(element('h1', '', 'Devices'), sections);
@@ -303,7 +335,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
     const path = `plan/${id}`;
     const tile = link(path, 'room', glyph);
     tile.dataset.room = id;
-    tile.append(element('strong', '', name), element('span', 'value'));
+    tile.append(element('strong', '', name), summaryNode('span', 'value'));
     const choice = tile.cloneNode(true);
     choice.insertAdjacentHTML('beforeend', icon('next'));
     grid.append(tile);
@@ -312,20 +344,38 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
     const group = {
       view: 'plan', path, node: atlas, name, id, glyph, items: [],
       glance: tile.querySelector('.value'), summary: choice.querySelector('.value'),
-      open: from => navigate(group, from ?? choice),
+      open: () => navigate(group, choice),
     };
     groups.set(id, group);
     routes.set(path, group);
   }
+  const names = new Map();
   for (const device of devices) {
     const group = groups.get(device.room);
     const item = deviceRow(device, group, detail.node);
-    item.controls = widgets?.row?.(item);
+    if (!names.has(device.name)) names.set(device.name, new Map());
+    const byRoom = names.get(device.name);
+    // Only repeated names need a suffix, starting at 1 in each room.
+    byRoom.set(group, byRoom.has(group) ? 1 : 0);
     group.items.push(item);
     routes.set(item.path, item);
   }
   for (const group of groups.values()) {
     if (!group.items.length) continue;
+    for (const item of group.items) {
+      const byRoom = names.get(item.name);
+      let next = byRoom.get(group);
+      if (next) {
+        // Reserve original names across rooms, including already numbered fixtures.
+        while (names.has(`${item.name} ${next}`)) next++;
+        item.name += ` ${next}`;
+        byRoom.set(group, next + 1);
+        item.title.textContent = item.name;
+      }
+      item.sharedName = byRoom.size > 1;
+      if (item.sharedName) item.title.after(element('span', 'visually-hidden', `, ${group.name}`));
+      item.controls = widgets?.row?.(item);
+    }
     const section = element('section', 'panel');
     const title = element('h2', '');
     const room = link(group.path, 'section-link', group.glyph, group.name);
@@ -372,13 +422,13 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
     render(target) {
       switch (target.view) {
         case 'overview':
-          for (const group of groups.values()) label(group.glance, summary(group.items));
+          for (const group of groups.values()) summary(group.glance, group.items);
           break;
         case 'plan':
           if (target === directory) {
-            for (const group of groups.values()) label(group.summary, summary(group.items));
+            for (const group of groups.values()) summary(group.summary, group.items);
           } else {
-            label(count, summary(target.items));
+            summary(count, target.items);
             renderRows(target);
             roomControls?.(target);
           }
