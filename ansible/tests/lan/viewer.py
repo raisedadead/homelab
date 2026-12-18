@@ -1,7 +1,9 @@
-"""Run from the repository root with the Ansible Python and a verified wheel path."""
+"""Rehearse the packaged viewer offline with a fictional socket or isolated Home Assistant."""
 
+import argparse
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -15,37 +17,75 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parents[2] / 'apps/apartment-dashboard'
 HOST = 'display.lan.example.test'
 
-# Construct an invented package using the app's regular release builder. Only
-# the allowlisted code is in the image, and no private files enter the context.
-BUILD = '''
+# Run in the app's venv. Only the allowlisted code enters the image; HA's
+# invented registry identity isn't known until the guest is ready.
+TOOLS = '''
 import json, sys
 from pathlib import Path
-from scripts.display_image import BASE, build_release
+from scripts.display_image import BASE, build_release, local_docker
 from tests.gateway_lab import package_for
-package = package_for(Path(sys.argv[1]), 'lamp')
-release = build_release(sys.argv[2], BASE, Path(sys.argv[3]))
-print(json.dumps({'image': release['image'], 'files': {p.name: p.read_text() for p in package.iterdir()}}))
+
+def package(work, identity):
+    directory = package_for(Path(work), identity)
+    return {p.name: p.read_text() for p in directory.iterdir()}
+
+def build(version, wheel):
+    return build_release(version, BASE, Path(wheel))['image']
 '''
 
-# Populate Linux volumes with real owner/mode checks even on Docker Desktop.
-INIT = '''
-import json, os, sys
+# gateway_rollout.py builds and stages its fictional fixture in one step.
+BUILD = TOOLS + '''
+files = package(sys.argv[1], 'lamp')
+print(json.dumps({'image': build(*sys.argv[2:]), 'files': files}))
+'''
+
+# Set up Linux ownership before any guest starts. Never mount the credential
+# directory in the package writer once HA owns it.
+OWNERS = '''
+import os
 from pathlib import Path
-Path('/clock/synchronized').touch()
-os.umask(0o077)
-for name, data in {'token': 'fictional', **json.load(sys.stdin)}.items():
-    p = Path('/token' if name == 'token' else '/package') / name
-    p.write_text(data)
-    p.chmod(0o400)
-    os.chown(p, 10001, 10001)
+os.umask(0o022)
+Path('/clock/synchronized').touch(mode=0o644)
 for path in ('/token', '/package', '/state', '/run/lan', '/run/display-ha'):
     os.chmod(path, 0o700)
     os.chown(path, 10001, 10001)
 '''
 
+WRITE = '''
+import json, os, sys
+from pathlib import Path
+os.umask(0o077)
+files = json.load(sys.stdin)
+if Path('/token').is_dir():
+    files['token'] = 'fictional'
+for name, data in files.items():
+    p = Path('/token' if name == 'token' else '/package') / name
+    p.write_text(data)
+    p.chmod(0o400)
+    if os.getuid() == 0:
+        os.chown(p, 10001, 10001)
+'''
+INIT = WRITE + OWNERS
 
-def run(lab, image, files):
-    revision = json.loads(files['manifest.json'])['revision']
+READY = '''
+import time
+from pathlib import Path
+ready = Path('/config/registry-id')
+deadline = time.monotonic() + 30
+while not ready.exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('Home Assistant relay not ready')
+    time.sleep(0.1)
+print(ready.read_text(), end='')
+'''
+
+
+def app(script, *args, data=None):
+    return json.loads(subprocess.check_output([APP / '.venv/bin/python', '-B', '-c', TOOLS + script, *args],
+                                              cwd=APP, text=True, input=data))
+
+
+def run(lab, docker, image, ha_image):
     edge = yaml.safe_load((HERE / 'edge.yml').read_text())
     viewer = yaml.safe_load((APP / 'gateway/compose.yaml').read_text())['services']['display']
     # Preserve production options, entrypoint, command and healthcheck. Replace
@@ -64,48 +104,95 @@ def run(lab, image, files):
     edge['networks']['front']['ipam']['config'] = [{'subnet': '172.29.73.0/24'}]
     proxy['networks']['front']['ipv4_address'] = '172.29.73.2'
     guest = {'image': image, 'pull_policy': 'never', 'read_only': True, 'cap_drop': ['ALL'],
-             'security_opt': ['no-new-privileges:true'], 'entrypoint': ['python', '-EsB', '-m', 'fixture'],
+             'security_opt': ['no-new-privileges:true'], 'logging': {'driver': 'none'},
+             'user': '10001:10001', 'entrypoint': ['python', '-EsB', '-m', 'fixture'],
              'volumes': [f'{HERE}/viewer_guest.py:/opt/display/fixture.py:ro']}
-    fixture = guest | {'network_mode': 'none', 'command': ['serve'],
-                       'volumes': [*guest['volumes'], 'ha:/run/display-ha']}
-    client = guest | {'command': ['probe'], 'networks': {'front': {'ipv4_address': '172.29.73.33'}},
+    isolated = guest | {'network_mode': 'none'}
+    if ha_image:
+        fixture = isolated | {
+            'image': ha_image, 'entrypoint': ['python', '-IB', '/lab.py'], 'environment': {'HOME': '/config'},
+            'tmpfs': [f'{path}:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700' for path in ('/config', '/tmp')],
+            'volumes': [f'{HERE}/viewer_ha.py:/lab.py:ro', 'ha:/run/display-ha', 'token:/run/private'],
+        }
+    else:
+        fixture = isolated | {'command': ['serve'], 'volumes': [*guest['volumes'], 'ha:/run/display-ha']}
+    client = guest | {'networks': {'front': {'ipv4_address': '172.29.73.33'}},
                       'extra_hosts': [f'{HOST}:172.29.73.2'],
                       'volumes': [*guest['volumes'], f'{lab}/ca.crt:/ca.crt:ro']}
-    setup = guest | {'user': '0', 'network_mode': 'none', 'cap_add': ['CHOWN'],
-                     'entrypoint': ['python', '-IB', '-c', INIT],
-                     'volumes': [f'{k}:{v}' for k, v in (mounts | {'clock': '/clock', 'token': '/token'}).items()]}
+    setup = isolated | {'user': '0', 'cap_add': ['CHOWN'], 'entrypoint': ['python', '-IB', '-c', OWNERS],
+                        'volumes': [f'{k}:{v}' for k, v in (mounts | {'clock': '/clock', 'token': '/token'}).items()]}
+    stage = isolated | {'entrypoint': ['python', '-IB', '-c', WRITE],
+                        'volumes': ['package:/package'] if ha_image else ['package:/package', 'token:/token']}
+    services = {'fixture': fixture, 'setup': setup, 'stage': stage}
     compose = {'volumes': {k: {} for k in mounts}, 'networks': {'front': edge['networks']['front']},
-               'services': {'edge': proxy, 'display': viewer, 'fixture': fixture, 'client': client, 'setup': setup}}
+               'services': services}
     config = lab / 'compose.json'
     config.write_text(json.dumps(compose))
     env = {**os.environ, 'LAB': str(lab), 'TIMESYNC_UID': '0', 'DISPLAY_IMAGE_SHA256': image.removeprefix('sha256:'),
-           'DISPLAY_ORIGIN': f'https://{HOST}', 'DISPLAY_REVISION': revision}
+           'DISPLAY_ORIGIN': f'https://{HOST}'}
 
-    def invoke(*args, data=None):
-        return subprocess.run(['docker', 'compose', '--env-file', os.devnull, '-p', lab.name, '-f', config, *args],
-                              env=env, timeout=20, check=True, text=True, input=data, stdout=subprocess.PIPE).stdout
+    def invoke(*args, data=None, timeout=30):
+        return subprocess.run([*docker, 'compose', '--env-file', os.devnull, '-p', lab.name, '-f', config, *args],
+                              env=env, timeout=timeout, check=True, text=True, input=data, stdout=subprocess.PIPE).stdout
 
     def access(operation):
         return invoke('exec', '-T', 'display', 'python', '-EsB', '-c',
                       'from scripts.display_access import Access; from pathlib import Path; '
                       f'a=Access(Path("/state/viewers")); {operation}')
 
+    def probe(mode, credential):
+        output = invoke('run', '--rm', '-T', 'client', mode, data=credential)
+        if mode in ('probe', 'ha-pair'):
+            if len(output.splitlines()) != 1 or not output.startswith('__Host-display='):
+                raise RuntimeError('Expected one private viewer session')
+        elif output:
+            raise RuntimeError(f'Unexpected output from {mode}')
+        return output
+
     try:
-        invoke('run', '--rm', '-T', 'setup', data=json.dumps(files))
-        invoke('up', '--pull', 'never', '--no-build', '--wait', '--wait-timeout', '12', 'fixture', 'display', 'edge')
+        invoke('run', '--rm', '-T', 'setup')
+        invoke('up', '--pull', 'never', '--no-build', '-d', 'fixture')
+        identity = 'lamp'
+        if ha_image:
+            identity = invoke('exec', '-T', 'fixture', 'python', '-IB', '-c', READY, timeout=35)
+            if not re.fullmatch('[a-zA-Z0-9_-]{1,64}', identity):
+                raise RuntimeError('Invalid HA registry identity')
+        files = app('print(json.dumps(package(sys.argv[1], sys.stdin.read())))', lab, data=identity)
+        invoke('run', '--rm', '-T', 'stage', data=json.dumps(files))
+        env['DISPLAY_REVISION'] = json.loads(files['manifest.json'])['revision']
+        if ha_image:
+            client['environment'] = {'DISPLAY_KEY': json.loads(files['roster.json'])['devices'][0]['id']}
+        services.update(edge=proxy, display=viewer, client=client)
+        config.write_text(json.dumps(compose))
+        invoke('up', '--pull', 'never', '--no-build', '--wait', '--wait-timeout', '12', 'display', 'edge')
         grant = access('print(a.issue("lab", 60))')
-        session = invoke('run', '--rm', '-T', 'client', data=grant)
+        session = probe('ha-pair' if ha_image else 'probe', grant)
+        if ha_image:
+            for phase in ('change', 'drop', 'restore'):
+                invoke('exec', '-T', 'fixture', 'touch', f'/config/{phase}')
+                probe(f'ha-{phase}', session)
         access('a.revoke("lab")')
-        invoke('run', '--rm', '-T', 'client', 'revoked', data=session)
+        probe('revoked', session)
+        if ha_image:
+            # A fixture crash must not count as a successful revocation.
+            invoke('exec', '-T', 'fixture', 'python', '-IB', '-c',
+                   'from pathlib import Path; assert Path("/run/private/token").stat().st_size > 0')
     finally:
         invoke('down', '--volumes', '--timeout', '1')
 
 
 if __name__ == '__main__':
-    endpoint = os.getenv('DOCKER_HOST') or subprocess.check_output(
-        ['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], text=True)
-    if not endpoint.startswith('unix://'):
-        raise SystemExit('Local Docker required')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('wheel', type=Path)
+    parser.add_argument('--home-assistant', action='store_true', help='use isolated cached Home Assistant 2026.12.2')
+    args = parser.parse_args()
+    docker = app('print(json.dumps(local_docker()))')
+    ha_image = None
+    if args.home_assistant:
+        ha_image = subprocess.check_output([*docker, 'image', 'inspect', '--format', '{{.Id}}',
+                                            'homeassistant/home-assistant:2026.12.2'], text=True).strip()
+        if not re.fullmatch('sha256:[a-f0-9]{64}', ha_image):
+            raise SystemExit('Expected a cached Home Assistant image ID')
     with TemporaryDirectory(prefix='lan-viewer-') as work:
         root = Path(work).resolve()
         os.umask(0o022)
@@ -115,10 +202,13 @@ if __name__ == '__main__':
                         root / 'config'], check=True)
         (root / 'Caddyfile').write_bytes((root / 'config/Caddyfile').read_bytes())
         issue(root)
-        package = json.loads(subprocess.check_output([APP / '.venv/bin/python', '-B', '-c', BUILD, root,
-                             f'0.{secrets.randbelow(999999)}.1', Path(sys.argv[1]).resolve()], cwd=APP))
+        image = app('print(json.dumps(build(*sys.argv[1:])))', f'0.{secrets.randbelow(999999)}.1', args.wheel.resolve())
         try:
-            run(root, **package)
+            run(root, docker, image, ha_image)
         finally:
-            subprocess.run(['docker', 'image', 'rm', package['image']], check=True, stdout=subprocess.DEVNULL)
-        print('PASS: private HA source → networkless gateway → Caddy → paired HTTPS/WSS client; revocation enforced')
+            subprocess.run([*docker, 'image', 'rm', '--no-prune', image], check=True, stdout=subprocess.DEVNULL)
+        if ha_image:
+            print('PASS: isolated HA → loopback relay → networkless gateway → Caddy → paired HTTPS/WSS client; '
+                  'delta, upstream loss, rename, recovery and viewer revocation')
+        else:
+            print('PASS: private HA source → networkless gateway → Caddy → paired HTTPS/WSS client; revocation enforced')

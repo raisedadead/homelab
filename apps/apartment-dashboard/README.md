@@ -49,10 +49,13 @@ With the pinned Python Alpine image cached locally and `WHEEL` set to the absolu
 
 ```sh
 ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$WHEEL"
+ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$WHEEL" --home-assistant
 (cd apps/apartment-dashboard && .venv/bin/python -B -m tests.gateway_container "$WHEEL")
 ```
 
-The first command pairs a client through Caddy to a [network-isolated gateway](gateway/compose.yaml) and a fictional Home Assistant socket. The second checks image updates and rollback with a disposable viewer database. Caddy holds the TLS key. Only the gateway mounts the token and the separate [host relay](gateway/display-ha.socket) to local Home Assistant. Neither test installs that relay.
+Both `viewer.py` commands pair an HTTPS/WSS client through Caddy to the [network-isolated gateway](gateway/compose.yaml). The default uses a fictional HA socket. `--home-assistant` runs the cached `homeassistant/home-assistant:2026.12.2` image with invented lights and a temporary Unix relay to HA on loopback. It checks that only the allowed light appears, that an unavailable light differs from a lost feed, and that readings resume after HA token replacement and a rename without pairing again.
+
+The last command checks image updates and rollback with a disposable viewer database. None of these tests contacts your home, runs a browser or starts the [host relay](gateway/display-ha.socket). Caddy holds the TLS key, not the HA token.
 
 The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMESYNC_UID` to its verified numeric owner on the target host, not a value copied from the lab. Missing or untrusted markers block startup.
 

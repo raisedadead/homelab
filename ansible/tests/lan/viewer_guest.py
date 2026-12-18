@@ -1,11 +1,14 @@
 """Disposable HA socket peer and HTTPS client. Executed in separate containers."""
 
 import json
+import os
+import re
 import ssl
 import sys
-from http.client import HTTPSConnection
+from hashlib import sha256
+from http.client import HTTPException, HTTPSConnection
 
-from websockets.exceptions import InvalidStatus
+from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.sync.client import connect
 from websockets.sync.server import unix_serve
 
@@ -32,6 +35,27 @@ def serve(ws):
         raise AssertionError('Unexpected write to Home Assistant')
 
 
+def _check_stream(ws, mode, key, missing):
+    unknown = {'id': missing, 'availability': 'unknown'}
+    available = {'id': key, 'availability': 'available'}
+    initial = [available | {'on': True, 'brightness': 80 if mode != 'probe' else None}, unknown]
+    changed = [{'id': key, 'availability': 'unavailable'}, unknown]
+    restored = [available | {'on': False, 'brightness': None}, unknown]
+    previous, expected = {
+        'probe': (None, initial),
+        'ha-pair': (None, initial),
+        'ha-change': (initial, changed),
+        'ha-drop': (changed, None),
+        'ha-restore': (None, restored),
+    }[mode]
+    # A fresh stream may open just before the requested transition. Accept
+    # only its exact predecessor while waiting, never an unrelated snapshot.
+    frame = json.loads(ws.recv(timeout=4))
+    if frame == previous:
+        frame = json.loads(ws.recv(timeout=4 if mode == 'probe' else 8))
+    assert frame == expected, 'Unexpected viewer snapshot'
+
+
 def probe(mode):
     context = ssl.create_default_context(cafile='/ca.crt')
 
@@ -44,8 +68,12 @@ def probe(mode):
             assert result.getheader('Cache-Control') == 'no-store'
             data = result.read()
             if path == '/roster.json' and status == 200:
-                assert json.loads(data)['devices'][0]['name'] == 'Arc'
-                assert b'light.sample' not in data
+                assert json.loads(data) == {
+                    'version': 1, 'rooms': [{'id': 'one', 'name': 'Gallery'}],
+                    'devices': [{'id': key, 'room': 'one', 'name': 'Arc', 'audio': False},
+                                {'id': missing, 'room': 'one', 'name': 'Unplaced', 'audio': False}],
+                    'plan': {'pins': [{'id': key, 'x': 0.24, 'y': 0.31}]},
+                }
             return result.getheader('Set-Cookie')
         finally:
             http.close()
@@ -55,7 +83,9 @@ def probe(mode):
                        close_timeout=1, additional_headers={'Cookie': cookie})
 
     value = sys.stdin.readline().strip()
-    assert value
+    pairing = mode in ('probe', 'ha-pair')
+    session_format = r'__Host-display=[A-Za-z0-9_-]{43}'
+    assert re.fullmatch(r'[A-Za-z0-9_-]{22}' if pairing else session_format, value)
     if mode == 'revoked':
         get('/plan.svg', 401, {'Cookie': value})
         try:
@@ -64,21 +94,26 @@ def probe(mode):
         except InvalidStatus as error:
             assert error.response.status_code == 403
         return
-    get('/plan.svg', 401, {})
-    headers = {'Authorization': f'Pair {value}', 'Sec-Fetch-Site': 'same-origin'}
-    get('/pair', 403, headers | {'Origin': 'https://console.lan.example.test'})
-    cookie = get('/pair', 200, headers)
-    assert cookie and '; Secure; HttpOnly;' in cookie
-    session = cookie.partition(';')[0]
-    get('/pair', 403, headers)
-    for path in ('/plan.svg', '/client.js', '/roster.json'):
-        get(path, 200, {'Cookie': session})
+    key = 'd' + sha256(b'lamp').hexdigest()[:12] if mode == 'probe' else os.environ['DISPLAY_KEY']
+    missing = 'd' + sha256(b'missing').hexdigest()[:12]
+    session = value
+    if pairing:
+        get('/plan.svg', 401, {})
+        headers = {'Authorization': f'Pair {value}', 'Sec-Fetch-Site': 'same-origin'}
+        get('/pair', 403, headers | {'Origin': 'https://console.lan.example.test'})
+        cookie = get('/pair', 200, headers)
+        assert cookie and '; Secure; HttpOnly;' in cookie
+        session = cookie.partition(';')[0]
+        assert re.fullmatch(session_format, session)
+        get('/pair', 403, headers)
+        get('/plan.svg', 200, {'Cookie': session})
+        get('/client.js', 200, {'Cookie': session})
+        get('/bindings.json', 404, {'Cookie': session})
+    get('/roster.json', 200, {'Cookie': session})
     with stream(session) as ws:
-        frame = json.loads(ws.recv(timeout=4))
-        if frame is None:
-            frame = json.loads(ws.recv(timeout=4))
-        assert frame[0]['on'] is True and frame[1]['availability'] == 'unknown'
-    print(session)  # Captured by the lab parent only; never logged or passed on argv.
+        _check_stream(ws, mode, key, missing)
+    if pairing:
+        print(session)  # Captured by the lab parent only; never logged or passed on argv.
 
 
 if __name__ == '__main__':
@@ -86,4 +121,8 @@ if __name__ == '__main__':
         with unix_serve(serve, '/run/display-ha/ha.sock') as server:
             server.serve_forever()
     else:
-        probe(sys.argv[1])
+        try:
+            probe(sys.argv[1])
+        except (HTTPException, WebSocketException, ValueError) as error:
+            # A malformed response or handshake can include private headers.
+            sys.exit(f'Viewer request failed ({type(error).__name__})')
