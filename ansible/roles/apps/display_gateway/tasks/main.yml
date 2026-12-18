@@ -1,0 +1,136 @@
+---
+- name: Require one explicit SSH target and a complete release selection
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - ansible_play_hosts_all | length == 1
+      - ansible_limit | default('') == inventory_hostname
+      - ansible_connection == 'ssh'
+      - ansible_host_key_checking and ansible_ssh_host_key_checking and ansible_ssh_pipelining
+      - gateway_operation in ['deploy', 'rollback']
+      - gateway_build is mapping
+      - gateway_build.keys() | sort == ['image', 'publisher', 'run', 'signed', 'source']
+      - gateway_build.publisher is match('^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9][a-z0-9._-]{0,99}\Z')
+      - gateway_build.run is integer and gateway_build.run > 0
+      - gateway_build.signed is boolean
+      - gateway_build.source is match('^[a-f0-9]{40}\Z')
+      - gateway_build.image is match('^ghcr[.]io/' ~ gateway_build.publisher.split('/')[0] ~ '/apartment-gateway@sha256:[a-f0-9]{64}\Z')
+      - gateway_timesync_uid is integer
+      - gateway_operation != 'rollback' or gateway_compose_sha256 is match('^[a-f0-9]{64}\Z')
+    quiet: true
+    fail_msg: Use one inventory alias with --limit and reviewed release inputs. Omit gateway_approve for a plan.
+
+- name: Compute the selected image and runtime inputs on the controller
+  ansible.builtin.set_fact:
+    gateway_spec:
+      image: "{{ gateway_build.image }}"
+      origin: "{{ gateway_origin }}"
+      revision: "{{ gateway_revision }}"
+      timesync_uid: "{{ gateway_timesync_uid }}"
+      compose_sha256: >-
+        {{ (lookup('ansible.builtin.file', gateway_compose_file, rstrip=false) | hash('sha256'))
+           if gateway_operation == 'deploy' else gateway_compose_sha256 }}
+  no_log: true
+
+- name: Inspect the active release before any credential lookup
+  vars:
+    gateway_controller: >-
+      {{ ['/usr/bin/python3', '-IB', '-c', lookup('ansible.builtin.file', role_path ~ '/files/activate.py')]
+         + ([gateway_work.path ~ '/compose.yaml'] if gateway_operation == 'deploy' else []) }}
+  block:
+    - name: Reserve a private working directory for the non-secret candidate
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: display-compose-
+      register: gateway_work
+      changed_when: false
+      when: gateway_operation == 'deploy'
+
+    - name: Transfer only the reviewed Compose definition
+      ansible.builtin.copy:
+        src: "{{ gateway_compose_file }}"
+        dest: "{{ gateway_work.path }}/compose.yaml"
+        mode: '0600'
+      when: gateway_operation == 'deploy'
+      changed_when: false
+
+    - name: Inspect current and candidate fingerprints without touching Docker
+      ansible.builtin.command:
+        argv: "{{ gateway_controller }}"
+        expand_argument_vars: false
+        stdin: "{{ gateway_spec | combine({'action': 'plan', 'expected_current': 'none'}) | to_json }}"
+      changed_when: false
+      register: gateway_inspect
+      no_log: true
+
+    - name: Bind approval to this target, operation, build, Compose file and observed state
+      ansible.builtin.set_fact:
+        gateway_plan: "{{ gateway_inspect.stdout | from_json }}"
+        gateway_digest: >-
+          {{ [inventory_hostname, ansible_host | default(inventory_hostname), ansible_port | default(22),
+              gateway_operation, gateway_build, gateway_spec, gateway_inspect.stdout | from_json,
+              lookup('ansible.builtin.file', role_path ~ '/files/activate.py') | hash('sha256'),
+              lookup('ansible.builtin.file', role_path ~ '/files/stage.py') | hash('sha256'),
+              lookup('ansible.builtin.file', role_path ~ '/verify.py') | hash('sha256')]
+             | to_json(sort_keys=true) | hash('sha256') }}
+
+    - name: Review the release without revealing the private origin or package
+      ansible.builtin.debug:
+        msg:
+          operation: "{{ gateway_operation }}"
+          image_digest: "{{ gateway_build.image.split('@')[1] }}"
+          source: "{{ gateway_build.source }}"
+          signed_provenance: "{{ gateway_build.signed }}"
+          compose_sha256: "{{ gateway_spec.compose_sha256 }}"
+          state: "{{ gateway_plan }}"
+          approval: "{{ gateway_digest }}"
+
+    - name: Apply only an explicitly reviewed plan
+      when: gateway_approve is defined
+      block:
+        - name: Reject a stale approval before any secret access
+          ansible.builtin.assert:
+            that: gateway_approve == gateway_digest
+            quiet: true
+
+        - name: Verify private build provenance and exchange the pull credential locally
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", -IB, "{{ role_path }}/verify.py"]
+            stdin: "{{ gateway_build | to_json }}"
+          delegate_to: localhost
+          become: false
+          register: gateway_pull
+          no_log: true
+          changed_when: false
+          when: gateway_operation == 'deploy'
+
+        - name: Stage the verified ARM64 digest without persisting registry credentials
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, -IB, -c, "{{ lookup('ansible.builtin.file', role_path ~ '/files/stage.py') }}"]
+            expand_argument_vars: false
+            stdin: "{{ gateway_pull.stdout }}"
+          register: gateway_stage
+          changed_when: (gateway_stage.stdout | from_json).changed
+          no_log: true
+          when: gateway_operation == 'deploy'
+
+        - name: Switch under lock and restore the previous release on failed health
+          ansible.builtin.command:
+            argv: "{{ gateway_controller }}"
+            expand_argument_vars: false
+            stdin: >-
+              {{ gateway_spec | combine({'action': gateway_operation, 'expected_current': gateway_plan.current}) | to_json }}
+          register: gateway_result
+          changed_when: (gateway_result.stdout | from_json).changed
+          no_log: true
+
+        - name: Report retained release fingerprints
+          ansible.builtin.debug:
+            msg: "{{ gateway_result.stdout | from_json }}"
+  always:
+    - name: Remove only this candidate directory
+      ansible.builtin.file:
+        path: "{{ gateway_work.path }}"
+        state: absent
+      when: gateway_work.path is defined
+      changed_when: false

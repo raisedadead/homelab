@@ -1,0 +1,343 @@
+"""Root-only, registry-free gateway switch. The controller supplies an approved tuple on stdin."""
+
+import fcntl
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+from contextlib import contextmanager, nullcontext
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+ROOT = Path('/var/lib/display')
+NONE = 'none'
+HEX = r'[0-9a-f]{64}'
+OWNER = r'[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}'
+LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+FIELDS = {'image', 'origin', 'revision', 'timesync_uid', 'compose_sha256'}
+
+
+class ActivationError(Exception):
+    """Only fixed, operator-safe messages may cross the CLI boundary."""
+
+
+FAILURES = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, RecursionError, KeyboardInterrupt)
+
+
+def require(ok, message='Invalid gateway release'):
+    if not ok:
+        raise ActivationError(message)
+
+
+def encode(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def unique(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), 'Duplicate JSON key')
+    return result
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value)
+
+
+def fingerprint(release):
+    require(isinstance(release, dict) and release.keys() == FIELDS)
+    require(matches(rf'ghcr\.io/{OWNER}/apartment-gateway@sha256:{HEX}', release['image']))
+    require(matches(HEX, release['revision']) and matches(HEX, release['compose_sha256']))
+    uid = release['timesync_uid']
+    require(type(uid) is int and 0 <= uid < 2**32 - 1 and uid != 10001)
+    origin = release['origin']
+    require(matches(rf'https://{LABEL}(?:\.{LABEL})*(?::[1-9][0-9]{{0,4}})?', origin))
+    parsed = urlsplit(origin)
+    require(len(parsed.hostname) <= 253 and parsed.port != 443)
+    return sha256(encode(release)).hexdigest()
+
+
+def directory(path, *, owners, mode=None):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid in owners and not info.st_mode & 0o022
+            and (mode is None or stat.S_IMODE(info.st_mode) == mode), 'Unsafe gateway directory')
+
+
+@contextmanager
+def locked(root, plan):
+    # Lock the already provisioned directory, not an inode replaced by a commit.
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        raise ActivationError('Provision /var/lib/display before planning or activating the gateway') from None
+    try:
+        require(root.resolve(strict=True) == root, 'Symlink in gateway path')
+        directory(root, owners={os.geteuid()})
+        fcntl.flock(fd, (fcntl.LOCK_SH if plan else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def read(path, *, staged=False):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 1024 * 1024
+                and (staged or (info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o400)),
+                'Unsafe gateway release file')
+        return stream.read(info.st_size)
+
+
+def write(path, content):
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400), 'wb') as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def retained(store, key):
+    path = store / key
+    directory(path, owners={os.geteuid()}, mode=0o700)
+    require(set(os.listdir(path)) == {'release.json', 'compose.yaml'}, 'Unexpected release contents')
+    release = json.loads(read(path / 'release.json'), object_pairs_hook=unique)
+    require(fingerprint(release) == key and sha256(read(path / 'compose.yaml')).hexdigest() == release['compose_sha256'],
+            'Retained release does not match its fingerprint')
+    return release
+
+
+def load(store):
+    if os.path.lexists(store):
+        directory(store, owners={os.geteuid()}, mode=0o700)
+    state = store / 'state.json'
+    if not os.path.lexists(state):
+        return {'current': NONE, 'previous': NONE}, None
+    data = json.loads(read(state), object_pairs_hook=unique)
+    require(isinstance(data, dict) and data.keys() == {'current', 'previous'} and matches(HEX, data['current'])
+            and (data['previous'] == NONE or matches(HEX, data['previous'])) and data['current'] != data['previous'],
+            'Invalid gateway activation state')
+    if data['previous'] != NONE:
+        retained(store, data['previous'])
+    return data, retained(store, data['current'])
+
+
+def save(store, key, release, compose):
+    if not os.path.lexists(store):
+        store.mkdir(mode=0o700)
+        sync_directory(store.parent)
+    if os.path.lexists(store / key):
+        retained(store, key)
+        return
+    with TemporaryDirectory(dir=store) as stage:
+        path = Path(stage)
+        write(path / 'release.json', encode(release))
+        write(path / 'compose.yaml', compose)
+        sync_directory(path)
+        path.rename(store / key)
+    sync_directory(store)
+
+
+class Container(NamedTuple):
+    cid: str
+    config: str
+    image: str
+    healthy: bool
+
+
+class Docker:
+    def __init__(self, command, project, env):
+        self.command = command
+        self.project = project
+        self.env = env
+
+    def run(self, *args, extra=None):
+        return subprocess.run([*self.command, *args], env=self.env | (extra or {}), cwd='/', check=True,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=180).stdout
+
+    def image_id(self, image):
+        # The daemon may identify the image by config or manifest; authenticate
+        # repository membership separately from the local ID used by Compose.
+        data, = json.loads(self.run('image', 'inspect', image))
+        require(data['Os'] == 'linux' and data['Architecture'] == 'arm64'
+                and isinstance(data['RepoDigests'], list) and image in data['RepoDigests']
+                and matches(f'sha256:{HEX}', data['Id']), 'Expected the exact cached Linux ARM64 release')
+        return data['Id']
+
+    def check_paths(self, release):
+        # The gateway checks package contents and the clock at startup. Never
+        # create bind sources, read credentials or copy the viewer database.
+        directory(ROOT / 'packages', owners={0})
+        for path in (ROOT / 'packages' / release['revision'], ROOT / 'state', Path('/run/lan')):
+            directory(path, owners={10001}, mode=0o700)
+        token = (ROOT / 'token').lstat()
+        require(stat.S_ISREG(token.st_mode) and token.st_nlink == 1 and token.st_uid == 10001
+                and stat.S_IMODE(token.st_mode) == 0o400, 'Unsafe gateway token mount')
+        directory(Path('/run/display-ha'), owners={0, 10001})
+        require(stat.S_ISSOCK(Path('/run/display-ha/ha.sock').lstat().st_mode), 'Expected HA relay socket')
+        directory(Path('/run/systemd'), owners={0})
+        clock = Path('/run/systemd/timesync')
+        directory(clock, owners={0, release['timesync_uid']})
+        marker = (clock / 'synchronized').lstat()
+        require(stat.S_ISREG(marker.st_mode) and marker.st_uid == release['timesync_uid']
+                and not marker.st_mode & 0o022, 'Unexpected time authority')
+
+    def compose(self, path, release, image_id, *args):
+        env = {'DISPLAY_IMAGE_SHA256': image_id.removeprefix('sha256:'), 'DISPLAY_ORIGIN': release['origin'],
+               'DISPLAY_REVISION': release['revision'], 'TIMESYNC_UID': str(release['timesync_uid'])}
+        return self.run('compose', '--env-file', os.devnull, '-p', self.project, '-f', str(path), *args, extra=env)
+
+    def prepare(self, path, release):
+        self.check_paths(release)
+        image_id = self.image_id(release['image'])
+        config = json.loads(self.compose(path, release, image_id, 'config', '--format', 'json'))
+        require(config['name'] == self.project and config['services'].keys() == {'display'}, 'Unexpected project')
+        service = config['services']['display']
+        require(service['image'] == image_id and service['network_mode'] == 'none' and service['pull_policy'] == 'never'
+                and not any(key in service for key in ('build', 'container_name', 'ports')),
+                'Expected the isolated gateway service')
+        return image_id
+
+    def container(self, allowed):
+        # Include stopped containers, one-offs and name collisions outside the
+        # project. Never run `down`, remove orphans or prune volumes/images.
+        label = 'com.docker.compose.project'
+        name = f'/{self.project}-display-1'
+        ids = set()
+        for query in (f'label={label}={self.project}', f'name=^{name}$'):
+            ids.update(self.run('container', 'ls', '-aq', '--no-trunc', '--filter', query).decode().split())
+        if not ids:
+            return None
+        require(len(ids) == 1 and matches(HEX, next(iter(ids))), 'Unexpected gateway project resources')
+        cid = ids.pop()
+        item, = json.loads(self.run('container', 'inspect', cid))
+        labels = item['Config']['Labels'] or {}
+        path = labels.get(label + '.config_files')
+        if not (isinstance(path, str) and path in allowed and item['Id'] == cid and item['Name'] == name
+                and labels.get(label) == self.project and labels.get('com.docker.compose.service') == 'display'
+                and item['HostConfig']['NetworkMode'] == 'none'):
+            raise ActivationError('Unrelated container in gateway project')
+        state = item['State']
+        healthy = state['Running'] and not state['Paused'] and state.get('Health', {}).get('Status') == 'healthy'
+        return Container(cid, path, item['Image'], healthy)
+
+    def start(self, path, release, image_id):
+        self.compose(path, release, image_id, 'up', '--pull', 'never', '--no-build', '--no-deps',
+                     '--force-recreate', '--wait', '--wait-timeout', '120', 'display')
+        item = self.container({str(path)})
+        require(item and item.image == image_id and item.healthy, 'Gateway failed image or health verification')
+
+    def restore(self, path, prior, current, old_id):
+        allowed = {str(path)}
+        if current:
+            allowed.add(str(prior))
+        item = self.container(allowed)
+        if item:
+            if current and item.config == str(prior) and item.image == old_id and item.healthy:
+                return
+            # Even if the old release cannot restart, don't leave an unverified
+            # candidate behind under an automatic restart policy.
+            self.run('container', 'rm', '--force', item.cid)
+            require(not self.container(allowed), 'Failed to stop unverified gateway')
+        if current:
+            self.start(prior, current, old_id)
+
+
+def transact(request, compose_path=None, *, root, docker):
+    require(isinstance(request, dict) and request.keys() == FIELDS | {'action', 'expected_current'})
+    action, expected = request['action'], request['expected_current']
+    require(action in ('deploy', 'rollback', 'plan') and (expected == NONE or matches(HEX, expected)))
+    plan = action == 'plan'
+    require(plan or (action == 'deploy') == (compose_path is not None), 'Unexpected Compose argument')
+    release = {key: request[key] for key in FIELDS}
+    candidate = fingerprint(release)
+    store = root / 'releases'
+    with locked(root, plan):
+        state, current = load(store)
+        if not plan:
+            require(expected == state['current'], 'Current release changed; plan again')
+        if compose_path is not None:
+            compose = read(compose_path, staged=True)
+            require(sha256(compose).hexdigest() == release['compose_sha256'], 'Compose digest mismatch')
+            if not plan:
+                save(store, candidate, release, compose)
+        else:
+            require(candidate == state['previous'], 'Only the exact retained previous release can be restored')
+        if plan:
+            return dict(state, changed=False, candidate=candidate)
+
+        path = store / candidate / 'compose.yaml'
+        prior = store / state['current'] / 'compose.yaml'
+        image_id = docker.prepare(path, release)
+        same = candidate == state['current']
+        old_id = None
+        if current:
+            old_id = image_id if same else docker.prepare(prior, current)
+        item = docker.container({str(prior)} if current else set())
+        if item:
+            require(item.image == old_id, 'Unexpected gateway image')
+            if same and item.healthy:
+                return dict(state, changed=False)
+
+        # Prepare the entire pointer pair before stopping the prior gateway.
+        # Only the successful health + identity check commits it, in one rename.
+        next_state = state if same else {'current': candidate, 'previous': state['current']}
+        with TemporaryDirectory(dir=store) as stage:
+            pending = Path(stage) / 'state.json'
+            write(pending, encode(next_state))
+            try:
+                docker.start(path, release, image_id)
+                if not same and action == 'deploy':
+                    # A 401 proves isolation, not functional HA access. Only new
+                    # promotions require a live feed; recovery must work offline.
+                    active = docker.container({str(path)})
+                    require(active and active.image == image_id and active.healthy)
+                    docker.run('exec', active.cid, 'python', '-EsB', 'ready.py', release['origin'])
+                pending.replace(store / 'state.json')
+            except (ActivationError, *FAILURES):
+                try:
+                    docker.restore(path, prior, current, old_id)
+                except (ActivationError, *FAILURES):
+                    raise ActivationError('Gateway recovery failed; inspect the service before retrying') from None
+                raise ActivationError('Activation failed; prior gateway restored or initial gateway stopped') from None
+        sync_directory(store)
+        return dict(next_state, changed=True)
+
+
+def main():
+    os.umask(0o077)
+    try:
+        require(os.geteuid() == 0 and len(sys.argv) in (1, 2), 'Expected root and at most one Compose path')
+        request = json.load(sys.stdin, object_pairs_hook=unique)
+        for parent in (Path('/var'), Path('/var/lib'), Path('/run')):
+            directory(parent, owners={0})
+        # No ambient Docker context, registry credentials, proxies or Compose overrides.
+        require(isinstance(request, dict))
+        plan = request.get('action') == 'plan'
+        with nullcontext() if plan else TemporaryDirectory(dir='/run') as home:
+            docker = None
+            if home is not None:
+                env = {'PATH': '/usr/bin:/bin', 'HOME': home, 'DOCKER_CONFIG': home + '/.docker'}
+                docker = Docker(['/usr/bin/docker', '--host', 'unix:///var/run/docker.sock'], 'apartment-gateway', env)
+            result = transact(request, Path(sys.argv[1]) if len(sys.argv) == 2 else None, root=ROOT, docker=docker)
+    except ActivationError as error:
+        result = {'error': str(error)}
+    except FAILURES:
+        result = {'error': 'Check gateway provisioning, release files, Docker and service health before retrying'}
+    print(json.dumps(result))
+    return int('error' in result)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

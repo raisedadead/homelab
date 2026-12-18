@@ -27,6 +27,20 @@ jobs:
       - name: Scan the history
         run: ./gitleaks git --redact --no-banner --log-opts="--full-history HEAD" .
 
+  gateway-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check publication, evidence and rollback without a registry or credentials
+        run: |
+          (cd apps/apartment-dashboard && python3 -B -m unittest gateway.ci.test_publish)
+          cd ansible
+          for suite in test_gateway_evidence test_stage test_activate; do
+            python3 -B -m unittest discover -s tests/lan -p "$suite.py"
+          done
+
   tofu-fmt:
     runs-on: ubuntu-latest
     steps:
