@@ -146,9 +146,23 @@ def main(wheel):
         assert plan['current'] == initial['current'] and plan['pending'] == plan['candidate']
         abandoned = docker.container({str(root / 'releases' / plan['pending'] / 'compose.yaml')})
         assert abandoned and abandoned.image == image and restart_policy(abandoned.cid) == 'no'
-        # Reconcile to last good before a separately approved promotion.
-        recovered = change('deploy', a, initial['current'])
+        # An interrupted first upgrade has no previous release to roll back to.
+        recovery = activate.transact(a | {'action': 'plan-recover', 'expected_current': 'none'},
+                                     root=root, docker=docker)
+        assert recovery['previous'] == 'none' and recovery['pending'] == plan['pending']
+        docker.run('container', 'stop', '--timeout', '1', peer)
+        recovered = activate.transact(
+            a | {'action': 'recover', 'expected_current': recovery['current'], 'expected_pending': recovery['pending']},
+            root=root, docker=docker,
+        )
+        assert recovered == initial
         running(recovered, first)
+        # SIGTERM leaves the stopped peer's socket in its disposable volume.
+        docker.run('run', '--rm', '--pull=never', '--network=none', '--cap-drop=ALL',
+                   '--read-only', '-v', f'{volumes["ha"]["name"]}:/run/display-ha',
+                   '--entrypoint=python', image, '-IB', '-c',
+                   "from pathlib import Path; Path('/run/display-ha/ha.sock').unlink(missing_ok=True)")
+        docker.run('container', 'start', peer)
         assert not change('plan', b, initial['current']).get('pending')
         upgraded = change('deploy', b, initial['current'])
         running(upgraded, second)
@@ -158,7 +172,7 @@ def main(wheel):
         docker.run('container', 'stop', '--timeout', '2', running(restored, first))
         assert change('deploy', a, restored['current'])['changed']
         running(restored, first)
-    print('PASS: Compose promotion, failed health, killed activation, offline rollback and stopped service recovery')
+    print('PASS: Compose promotion, failed health, SIGKILL, offline first-upgrade recovery, rollback and stopped service')
 
 
 if __name__ == '__main__':

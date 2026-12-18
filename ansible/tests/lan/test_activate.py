@@ -109,8 +109,10 @@ class GatewayActivation(unittest.TestCase):
         return {'image': image, 'revision': revision, 'timesync_uid': 4242,
                 'origin': f'https://{digest}.example.test', 'compose_sha256': sha256(path.read_bytes()).hexdigest()}
 
-    def run_action(self, release, path=None, *, action='deploy', expected='none'):
+    def run_action(self, release, path=None, *, action='deploy', expected='none', expected_pending=None):
         request = dict(release, action=action, expected_current=expected)
+        if expected_pending is not None:
+            request['expected_pending'] = expected_pending
         return activate.transact(request, self.root / path if path else None, root=self.root, docker=self.engine)
 
     def upgrade(self):
@@ -239,6 +241,79 @@ class GatewayActivation(unittest.TestCase):
         item = self.engine.existing_item
         self.assertEqual(item['HostConfig']['RestartPolicy']['Name'], 'no')
         return item
+
+    def test_recover_first_upgrade_restores_only_committed_release_without_readiness(self):
+        first = self.run_action(self.first, 'a')['current']
+        trial = self.interrupt(self.second, 'b', first)
+        self.engine.calls.clear()
+        (self.root / 'a').unlink()
+        del self.engine.images[self.second['image']]
+        plan = self.run_action(self.first, action='plan-recover')
+        self.assertEqual(plan, {'current': first, 'previous': 'none', 'changed': False,
+                                'candidate': first, 'pending': activate.fingerprint(self.second)})
+        self.assertFalse(self.engine.calls)
+        result = self.run_action(self.first, action='recover', expected=first, expected_pending=plan['pending'])
+        self.assertEqual(result, {'current': first, 'previous': 'none', 'changed': True})
+        self.assertIn(('container', 'rm', '--force', trial['Id']), self.engine.calls)
+        self.assertEqual(self.engine.starts[2:], [self.engine.starts[0]])
+        self.assertFalse(any(call[0] == 'exec' for call in self.engine.calls))
+        self.assertEqual(self.engine.existing_item['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+        self.engine.calls.clear()
+        with self.assertRaisesRegex(activate.ActivationError, 'No pending'):
+            self.run_action(self.first, action='plan-recover')
+        with self.assertRaisesRegex(activate.ActivationError, 'No pending'):
+            self.run_action(self.first, action='recover', expected=first, expected_pending=plan['pending'])
+        self.assertFalse(self.engine.calls)
+
+    def test_recover_initial_trial_only_removes_the_exact_uncommitted_container(self):
+        trial = self.interrupt(self.first, 'a')
+        pending = activate.fingerprint(self.first)
+        self.engine.calls.clear()
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, action='plan-recover')
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, action='recover', expected_pending=pending)
+        plan = self.run_action(self.first, action='plan-recover')
+        self.assertEqual(plan, {'current': 'none', 'previous': 'none', 'changed': False,
+                                'candidate': pending, 'pending': pending})
+        self.assertFalse(self.engine.calls)
+        image = trial['Image']
+        trial['Image'] = 'sha256:' + 'f' * 64
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, action='recover', expected_pending=pending)
+        self.assertIs(self.engine.item, trial)
+        trial['Image'] = image
+        self.engine.images.clear()
+        result = self.run_action(self.first, action='recover', expected_pending=pending)
+        self.assertEqual(result, {'current': 'none', 'previous': 'none', 'changed': True})
+        self.assertIsNone(self.engine.item)
+        self.assertIn(('container', 'rm', '--force', trial['Id']), self.engine.calls)
+        self.assertFalse(any(call[0] in ('compose', 'exec') for call in self.engine.calls))
+        self.assertNotIn('pending', self.run_action(self.first, 'a', action='plan'))
+
+    def test_recovery_binds_both_fingerprints_and_current_tuple_and_keeps_previous(self):
+        first, second = self.upgrade()
+        third = self.release('c', '3')
+        trial = self.interrupt(third, 'c', second)
+        pending = activate.fingerprint(third)
+        self.engine.calls.clear()
+        approval = {'action': 'recover', 'expected': second, 'expected_pending': pending}
+        for target in (self.first, third, self.second | {'compose_sha256': 'f' * 64}):
+            with self.subTest(target=target), self.assertRaises(activate.ActivationError):
+                self.run_action(target, action='plan-recover')
+            with self.subTest(target=target), self.assertRaises(activate.ActivationError):
+                self.run_action(target, **approval)
+        for change in ({'expected': first}, {'expected_pending': first}, {'expected_pending': None},
+                       {'path': 'b'}, {'action': 'plan-recover'},
+                       {'action': 'plan-recover', 'path': 'b', 'expected_pending': None}):
+            with self.subTest(change=change), self.assertRaises(activate.ActivationError):
+                self.run_action(self.second, **(approval | change))
+        self.assertFalse(self.engine.calls)
+        self.assertIs(self.engine.item, trial)
+        result = self.run_action(self.second, **approval)
+        self.assertEqual(result, {'current': second, 'previous': first, 'changed': True})
+        self.assertEqual(self.run_action(self.first, action='plan'),
+                         {'current': second, 'previous': first, 'candidate': first, 'changed': False})
 
     def test_interrupted_initial_trial_is_stopped_and_rechecked_despite_healthy_status(self):
         trial = self.interrupt(self.first, 'a')

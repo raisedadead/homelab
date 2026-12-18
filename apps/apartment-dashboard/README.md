@@ -67,7 +67,7 @@ ansible/.venv/bin/python -B ansible/tests/lan/gateway_plan.py
 ansible/.venv/bin/python -B ansible/tests/lan/gateway_rollout.py "$WHEEL"
 ```
 
-The first runs Ansible against a disposable container and rejects stale approvals before reading credentials. The second uses temporary Docker volumes and a fictional HA peer to check the Compose switch, an unhealthy candidate, a controller killed before promotion, rollback with the peer stopped and recovery of a stopped container. Neither exercises GHCR, real credentials, live host mounts or your network.
+The first runs Ansible against a disposable container, rejects stale approvals and recovers an interrupted upgrade without credentials. The second uses temporary Docker volumes and a fictional HA peer to check the Compose switch, an unhealthy candidate, a controller killed before promotion, offline recovery before any rollback version exists, rollback with the peer stopped and recovery of a stopped container. Neither exercises GHCR, real credentials, live host mounts or your network.
 
 ### Stage and roll back the direct TLS viewer
 

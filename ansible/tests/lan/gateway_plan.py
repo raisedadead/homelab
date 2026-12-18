@@ -32,6 +32,111 @@ def local_image():
     return docker, base
 
 
+# Run the activation tests' engine inside the guest. Persist its one container
+# between CLI calls; the guest never sees a daemon socket or a registry client.
+_ENGINE = '''
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, '/root/lab')
+from test_activate import LocalEngine, PowerCut, activate
+
+engine = LocalEngine()
+engine.project = 'apartment-gateway'
+current = json.loads(Path('/root/current.json').read_text())
+
+def cache(image):
+    engine.images[image] = {'Id': image.split('@')[1], 'RepoDigests': [image], 'Os': 'linux', 'Architecture': 'arm64'}
+
+cache(current['image'])
+item = Path('/root/container.json')
+if item.exists():
+    engine.item = json.loads(item.read_text())
+'''
+
+_INTERRUPT = _ENGINE + '''
+trial = json.load(sys.stdin)
+cache(trial['image'])
+root = activate.ROOT
+compose = Path('/root/compose.yaml')
+engine.packages.add(current['revision'])
+
+def deploy(release, expected):
+    return activate.transact(dict(release, action='deploy', expected_current=expected), compose, root=root, docker=engine)
+
+if not item.exists():
+    deploy(current, 'none')
+engine.failure = 'power-cut'
+try:
+    deploy(trial, activate.fingerprint(current))
+except PowerCut:
+    item.write_text(json.dumps(engine.existing_item))
+else:
+    raise AssertionError('Expected an interrupted activation')
+'''
+
+_DOCKER = '#!/usr/bin/python3 -IB\n' + _ENGINE + '''
+assert sys.argv[1:3] == ['--host', 'unix:///var/run/docker.sock']
+args = sys.argv[3:]
+assert args[0] in ('container', 'image', 'compose')  # In particular, never exec ready.py.
+if args[0] == 'compose':
+    assert os.environ['DISPLAY_IMAGE_SHA256'] == current['image'].split(':')[1]
+    assert args[args.index('-f') + 1] == str(activate.ROOT / 'releases' / activate.fingerprint(current) / 'compose.yaml')
+sys.stdout.buffer.write(engine.run(*args, extra=os.environ))
+item.write_text(json.dumps(engine.item))
+'''
+
+
+def _prepare_recovery(guest, current):
+    # Only public fixture sources go into the disposable filesystem. Provision
+    # the ownership checks, a disconnected relay socket and an invented clock.
+    setup = '''
+import json, os, socket, sys
+from pathlib import Path
+current, files = json.load(sys.stdin)
+os.umask(0o022)
+for name, text in files.items():
+    path = Path('/root') / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+Path('/root/current.json').write_text(json.dumps(current))
+root = Path('/var/lib/display')
+for path in (root / 'packages' / current['revision'], root / 'state', Path('/run/lan')):
+    path.mkdir(mode=0o700, parents=True)
+    os.chown(path, 10001, 10001)
+token = root / 'token'
+token.touch(mode=0o400)
+os.chown(token, 10001, 10001)
+Path('/run/display-ha').mkdir()
+socket.socket(socket.AF_UNIX).bind('/run/display-ha/ha.sock')
+clock = Path('/run/systemd/timesync')
+clock.mkdir(parents=True)
+marker = clock / 'synchronized'
+marker.touch()
+os.chown(marker, current['timesync_uid'], 0)
+'''
+    activation = 'roles/apps/display_gateway/files/activate.py'
+    files = {'lab/' + activation: (ANSIBLE / activation).read_text(),
+             'lab/test_activate.py': Path(__file__).with_name('test_activate.py').read_text(),
+             'compose.yaml': (APP / 'gateway/compose.yaml').read_text()}
+    subprocess.run([*guest, '/usr/bin/python3', '-IB', '-c', setup],
+                   input=json.dumps([current, files]), text=True, check=True)
+
+
+def _assert_recovered(guest, candidate):
+    verify = '''
+import json, sys
+from pathlib import Path
+current = sys.argv[1]
+store = Path('/var/lib/display/releases')
+assert json.loads((store / 'state.json').read_text()) == {'current': current, 'previous': 'none'}
+item = json.loads(Path('/root/container.json').read_text())
+assert item['Config']['Labels']['com.docker.compose.project.config_files'] == str(store / current / 'compose.yaml')
+assert item['Image'] == json.loads(Path('/root/current.json').read_text())['image'].split('@')[1]
+assert item['HostConfig']['RestartPolicy']['Name'] == 'unless-stopped'
+'''
+    subprocess.run([*guest, '/usr/bin/python3', '-IB', '-c', verify, candidate], check=True)
+
+
 def rehearse(work, guest):
     # Keep Ansible's SSH plugin, including its piped copy, but deliver only the
     # final command and stdin to this one disposable container. No SSH client.
@@ -53,15 +158,18 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
     config.write_text('[defaults]\nstdout_callback = ansible.posix.json\n[inventory]\nenable_plugins = yaml\n')
     inventory = work / 'inventory.yml'
     compose = sha256((APP / 'gateway/compose.yaml').read_bytes()).hexdigest()
-    variables = {'gateway_operation': 'deploy', 'gateway_timesync_uid': 101,
-                 'gateway_origin': 'https://display.example.test', 'gateway_revision': 'c' * 64}
+    runtime = {'timesync_uid': 101, 'origin': 'https://display.example.test', 'revision': 'c' * 64}
+    variables = {'gateway_' + key: value for key, value in runtime.items()}
 
-    def plan(host=HOST, build=BUILD, approve=None):
+    def play(host=HOST, build=BUILD, approve=None, *, pending=None, reject=False):
         connection = {'ansible_connection': 'ssh', 'ansible_host': host, 'ansible_user': 'root',
                       'ansible_python_interpreter': '/usr/bin/python3', 'ansible_ssh_executable': str(transport),
                       'ansible_ssh_transfer_method': 'piped'}
         inventory.write_text(json.dumps({'all': {'hosts': {TARGET: connection}}}))
-        selection = variables | {'gateway_build': build}
+        operation = 'recover' if pending else 'deploy'
+        selection = variables | {'gateway_build': build, 'gateway_operation': operation}
+        if pending:
+            selection['gateway_compose_sha256'] = compose
         if approve is not None:
             selection['gateway_approve'] = approve
         result = subprocess.run(
@@ -75,39 +183,77 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
         if blocked.exists():
             raise AssertionError(f'Attempted forbidden command: {blocked.read_text()}')
         report = json.loads(result.stdout)
-        play, = report['plays']
-        events = [task['hosts'][TARGET] for task in play['tasks'] if TARGET in task['hosts']]
+        run, = report['plays']
+        events = [task['hosts'][TARGET] for task in run['tasks'] if TARGET in task['hosts']]
         failures = [event for event in events if event.get('failed')]
         stats = report['stats'][TARGET]
-        if result.returncode != (0 if approve is None else 2) or stats['changed'] or stats['unreachable']:
+        applied = approve is not None and not reject
+        if result.returncode != (2 if reject else 0) or bool(stats['changed']) != applied or stats['unreachable']:
             raise AssertionError((result.returncode, stats, failures))
-        if approve is not None:
+        if reject:
             failure, = failures
             assert failure.get('assertion') == 'gateway_approve == gateway_digest', failure
             assert failure['evaluated_to'] is False
         else:
             assert not failures
-        review, = [event['msg'] for event in events if event['action'] == 'ansible.builtin.debug'
-                   and not event.get('skipped')]
+        review, *reports = [event['msg'] for event in events if event['action'] == 'ansible.builtin.debug'
+                            and not event.get('skipped')]
+        assert review['operation'] == operation
         assert review['image_digest'] == build['image'].split('@')[1]
         assert review['compose_sha256'] == compose
         state = review['state']
-        assert state['current'] == state['previous'] == 'none' and state['changed'] is False
+        assert state['previous'] == 'none' and state['changed'] is False
+        if pending:
+            assert state['current'] == state['candidate'] == candidate and state['pending'] == pending
+        else:
+            assert state['current'] == 'none'
         assert re.fullmatch('[a-f0-9]{64}', state['candidate']) and re.fullmatch('[a-f0-9]{64}', review['approval'])
+        if applied:
+            assert review['approval'] == approve
+            assert reports == [{'current': candidate, 'previous': 'none', 'changed': True}]
+        else:
+            assert not reports
         return review['approval'], state['candidate']
 
-    approval, candidate = plan()
-    repeated = plan()
+    approval, candidate = play()
+    repeated = play()
     assert repeated == (approval, candidate)
-    other, same = plan(host='second.example.test')
+    other, same = play(host='second.example.test')
     assert other != approval and same == candidate
     changed = BUILD | {'image': BUILD['image'][:-1] + 'd'}
-    replacement, next_candidate = plan(build=changed)
+    replacement, next_candidate = play(build=changed)
     assert replacement != approval and next_candidate != candidate
-    stale = plan(build=changed, approve=approval)
+    stale = play(build=changed, approve=approval, reject=True)
     assert stale == (replacement, next_candidate)
     subprocess.run([*guest, '/bin/sh', '-ec',
                     'test ! -e /var/lib/display/releases; set -- /tmp/display-compose-*; test ! -e "$1"'], check=True)
+
+    current = runtime | {'image': BUILD['image'], 'compose_sha256': compose}
+    _prepare_recovery(guest, current)
+
+    def interrupt(image):
+        trial = current | {'image': image}
+        subprocess.run([*guest, '/usr/bin/python3', '-IB', '-c', _INTERRUPT],
+                       input=json.dumps(trial), text=True, check=True)
+        state = json.loads(subprocess.check_output([*guest, 'cat', '/var/lib/display/releases/state.json']))
+        assert state['current'] == candidate and state['previous'] == 'none'
+        return state['pending']['candidate']
+
+    # Change only the interrupted trial. A and the operator's selected build
+    # stay fixed, so reusing the old approval must fail specifically on pending.
+    abandoned = interrupt(BUILD['image'][:-1] + 'e')
+    obsolete, _ = play(pending=abandoned)
+    pending = interrupt(changed['image'])
+    assert pending == next_candidate != abandoned
+    recovery, _ = play(pending=pending)
+    assert recovery != obsolete
+    rejected = play(pending=pending, approve=obsolete, reject=True)
+    assert rejected == (recovery, candidate)
+    # No Docker CLI exists in the fixture until the approved offline switch.
+    subprocess.run([*guest, '/bin/sh', '-ec', 'cat > /usr/bin/docker; chmod 500 /usr/bin/docker'],
+                   input=_DOCKER, text=True, check=True)
+    play(pending=pending, approve=recovery)
+    _assert_recovered(guest, candidate)
 
 
 def main():
@@ -115,7 +261,7 @@ def main():
     with TemporaryDirectory(prefix='gateway-plan-') as temp:
         container = subprocess.check_output(
             [*docker, 'run', '--detach', '--rm', '--network=none', '--pull=never', '--platform=linux/arm64',
-             '--cap-drop=ALL', '--security-opt=no-new-privileges', base, 'sleep', '600'], text=True,
+             '--cap-drop=ALL', '--cap-add=CHOWN', '--security-opt=no-new-privileges', base, 'sleep', '600'], text=True,
         ).strip()
         try:
             guest = [*docker, 'exec', '-i', container]
@@ -124,7 +270,7 @@ def main():
             rehearse(Path(temp).resolve(), guest)
         finally:
             subprocess.run([*docker, 'container', 'rm', '--force', container], check=True, stdout=subprocess.DEVNULL)
-    print('PASS: stable Ansible plan, target and image binding, stale approval rejected before credentials')
+    print('PASS: stable Ansible plans, target and image binding, stale approvals rejected, offline recovery to current')
 
 
 if __name__ == '__main__':

@@ -20,6 +20,7 @@ HEX = r'[0-9a-f]{64}'
 OWNER = r'[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}'
 LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 FIELDS = {'image', 'origin', 'revision', 'timesync_uid', 'compose_sha256'}
+PLAN_ACTIONS = ('plan', 'plan-recover')
 
 
 class ActivationError(Exception):
@@ -312,11 +313,16 @@ def _recover(store, state, current, pending, docker, old_id=None):
 
 
 def transact(request, compose_path=None, *, root, docker):
-    require(isinstance(request, dict) and request.keys() == FIELDS | {'action', 'expected_current'})
+    require(isinstance(request, dict))
+    fields = FIELDS | {'action', 'expected_current'}
+    if request.get('action') == 'recover':
+        fields.add('expected_pending')
+    require(request.keys() == fields)
     action, expected = request['action'], request['expected_current']
-    require(action in ('deploy', 'rollback', 'plan') and (expected == NONE or matches(HEX, expected)))
-    plan = action == 'plan'
-    require(plan or (action == 'deploy') == (compose_path is not None), 'Unexpected Compose argument')
+    plan = action in PLAN_ACTIONS
+    require(plan or action in ('deploy', 'rollback', 'recover'))
+    require(expected == NONE or matches(HEX, expected))
+    require(action == 'plan' or (action == 'deploy') == (compose_path is not None), 'Unexpected Compose argument')
     release = {key: request[key] for key in FIELDS}
     candidate = fingerprint(release)
     store = root / 'releases'
@@ -325,7 +331,17 @@ def transact(request, compose_path=None, *, root, docker):
         if not plan:
             require(expected == state['current'], 'Current release changed; plan again')
         compose = None
-        if compose_path is not None:
+        if action in ('plan-recover', 'recover'):
+            if not pending:
+                raise ActivationError('No pending gateway activation to recover')
+            # With no committed release the only authorized target is the trial to stop.
+            target = state['current'] if current else pending['candidate']
+            require(candidate == target, 'Only the exact gateway recovery target can be selected')
+            if action == 'recover':
+                require(request['expected_pending'] == pending['candidate'], 'Pending release changed; plan again')
+                _recover(store, state, current, pending, docker)
+                return dict(state, changed=True)
+        elif compose_path is not None:
             compose = read(compose_path, staged=True)
             require(sha256(compose).hexdigest() == release['compose_sha256'], 'Compose digest mismatch')
         else:
@@ -384,7 +400,7 @@ def main():
             directory(parent, owners={0})
         # No ambient Docker context, registry credentials, proxies or Compose overrides.
         require(isinstance(request, dict))
-        plan = request.get('action') == 'plan'
+        plan = request.get('action') in PLAN_ACTIONS
         with nullcontext() if plan else TemporaryDirectory(dir='/run') as home:
             docker = None
             if home is not None:

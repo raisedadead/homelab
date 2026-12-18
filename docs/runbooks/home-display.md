@@ -189,7 +189,9 @@ gateway
 
 Record the plan's Compose hash with the selection. After approval only, run `gateway -e "gateway_approve=${APPROVAL:?}"` with that exact plan digest. Do not save approval in the selection. The gateway briefly restarts. A new build must deny anonymous reads, pair a temporary viewer, reject replay, receive an HA snapshot and revoke the viewer. A failed switch attempts to restore the previous service, or stops the failed first installation. If recovery fails, inspect the host before retrying.
 
-If the controller loses power or disconnects, run a fresh plan. A `pending` fingerprint means the switch was interrupted. An unverified candidate cannot automatically restart. On the next approved switch, the controller recovers the last committed service first. If the running container does not match the recorded switch, stop and inspect it rather than removing it by name.
+If the controller loses power or disconnects, run a fresh plan. A `pending` fingerprint means the switch was interrupted. An unverified candidate cannot automatically restart.
+
+To **recover offline**, use the **current** saved selection and its recorded `gateway_compose_sha256`, not the previous release. Set `gateway_operation: recover`, review `current` and `pending`, then approve that new plan. This restores the last committed service even during the first upgrade, when no previous version exists. If the first installation was interrupted (`current: none`), use the pending selection instead. Recovery then removes only that uncommitted trial. It never promotes a build or needs GitHub, the vault or a live feed. If the container doesn't match, inspect it rather than removing it by name.
 
 For offline rollback, select the **previous** saved file, change `gateway_operation` to `rollback` and set `gateway_compose_sha256` to its recorded Compose hash. Plan and approve again. No GitHub, vault or live feed is needed. Do not prune retained images or restore an old viewer database. Changes to the package or origin require pairing again, even after rollback.
 
