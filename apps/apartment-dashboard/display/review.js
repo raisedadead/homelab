@@ -1,4 +1,5 @@
 import { icon } from '../shared/ui.js';
+import { layoutEditor } from './editor.js';
 import { framePreview } from './frame-preview.js';
 import { parseRoster } from './feed.js';
 import { lightControls } from './light-controls.js';
@@ -8,7 +9,7 @@ import { createView } from './view.js';
 
 // This entry point is bundled only for explicitly interactive, networkless files.
 const data = document.querySelector('#fixture');
-const { roster, plan, readings, profiles } = JSON.parse(data.textContent);
+const { roster, plan, readings, profiles, layout } = JSON.parse(data.textContent);
 data.remove();
 const config = parseRoster(roster);
 if (!config || !Array.isArray(readings)) throw new Error('Invalid review');
@@ -39,6 +40,7 @@ let render;
 function refresh() {
   const { online, message } = controls;
   indicator.dataset.state = online ? 'preview' : 'stale';
+  indicator.toggleAttribute('data-feedback', !!message);
   const feedback = `Simulated · ${message || (online ? 'Lighting' : 'Offline')}`;
   label(cardStatus, feedback);
   render?.();
@@ -49,7 +51,9 @@ scenarios.innerHTML = icon('settings');
 
 scenarios.append(cardStatus);
 
-indicator.replaceChildren(scenarios);
+const editor = layoutEditor(roster, plan, layout, mount);
+
+indicator.replaceChildren(scenarios, editor.trigger);
 const select = element('select', '');
 select.setAttribute('aria-label', 'Simulate a change');
 scenarios.append(select);
@@ -73,12 +77,14 @@ const widgets = {
       card.append(scenarios);
     } else {
       cardStatus.removeAttribute('role');
-      indicator.append(scenarios);
+      indicator.prepend(scenarios);
     }
   },
   start: 'home',
   cancel() { controls.cancel(); },
   select(target) {
+    editor.close();
+    editor.trigger.hidden = target.path !== 'home';
     if (target.view === 'device') subject = target.device.audio ? null : target.device;
     else if (target.view === 'plan') subject = target.items.find(item => !item.device.audio)?.device;
     else subject = demo;
@@ -95,6 +101,25 @@ const widgets = {
     marker.setAttribute('aria-pressed', String(device.on === true));
   },
 };
+
+// The simulation owns device identity and readings. Rebuild only the view,
+// keeping its controls, the scenario picker and the single Frame menu alive.
+const byId = new Map(config.devices.map(device => [device.id, device]));
+
+function mount({ rooms, devices, pins }) {
+  if (render) {
+    render.destroy();
+    history.replaceState(null, '', '#home');
+  }
+
+  const ordered = devices.map(({ id, name, icon }) => Object.assign(byId.get(id), { name, icon }));
+  // Match package ordering so overlapping targets have the same priority
+  // immediately after a move, after reload, and in a rebuilt preview.
+  const spots = new Map(pins.map(pin => [pin.id, pin]));
+  const drawing = pins.length ? { pins: ordered.map(d => spots.get(d.id)).filter(Boolean), ...roster.plan.layers } : null;
+  render = createView(document.querySelector('#stage'), { rooms, devices: ordered, plan: drawing }, plan, widgets);
+  refresh();
+}
 document.title = 'Lighting review';
-render = createView(document.querySelector('#stage'), config, plan, widgets);
-refresh();
+
+mount(editor.initial);

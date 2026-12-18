@@ -24,6 +24,12 @@ def compose(package: Path | None, *, interactive=False, profiles: Path | None = 
         config, frames = fixture()
         roster, readings = json.loads(config), json.loads(frames[0])
         plan = (ROOT / 'tests/fixtures/display.svg').read_bytes()
+        if interactive:
+            # The synthetic HA feed uses live-shaped IDs. Preview preferences
+            # must belong to the disjoint preview namespace, even in a demo.
+            for records in (roster['devices'], roster['plan']['pins'], readings):
+                for record in records:
+                    record['id'] = 'preview-' + record['id']
     else:
         roster, plan, readings = load_preview_package(package)
 
@@ -51,6 +57,7 @@ def compose(package: Path | None, *, interactive=False, profiles: Path | None = 
     if interactive:
         css += (ROOT / 'display/light-controls.css').read_text()
         css += (ROOT / 'display/review.css').read_text()
+        css += (ROOT / 'display/editor.css').read_text()
         css += (ROOT / 'display/frame-preview.css').read_text()
     if '</script' in bundle.lower() or '</style' in css.lower():
         raise ValueError('Unsafe inline delimiter')
@@ -58,8 +65,12 @@ def compose(package: Path | None, *, interactive=False, profiles: Path | None = 
     policy = (f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; "
               "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
     image = 'data:image/svg+xml;base64,' + base64.b64encode(plan).decode()
-    data = json.dumps({'roster': roster, 'readings': readings, 'plan': image, 'profiles': capabilities},
-                      separators=(',', ':'), allow_nan=False).replace('<', r'\u003c')
+    payload = {'roster': roster, 'readings': readings, 'plan': image, 'profiles': capabilities}
+    if interactive:
+        art = hashlib.sha256(plan).hexdigest()
+        scope = hashlib.sha256(json.dumps([art, roster], sort_keys=True).encode()).hexdigest()
+        payload['layout'] = {'digest': art, 'scope': scope}
+    data = json.dumps(payload, separators=(',', ':'), allow_nan=False).replace('<', r'\u003c')
     template = (ROOT / 'display/index.html').read_text()
     start = template.index('<link rel="stylesheet"')
     end = template.index('</head>')
