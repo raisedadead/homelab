@@ -6,6 +6,7 @@
   become: true
   any_errors_fatal: true
   vars:
+    ansible_connection: ssh
     ansible_host_key_checking: true
     ansible_ssh_host_key_checking: true
     ansible_ssh_args: >-

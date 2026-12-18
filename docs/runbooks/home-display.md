@@ -153,7 +153,7 @@ This releases the read-only gateway, not Home Assistant, the frame or your house
 
 ### Set up the publisher once
 
-1. Use a **private, non-fork mirror** with a protected `main` branch. Mirror reviewed code without changing its commit SHA. Never give the public repository or its workflows access to the private package.
+1. Use a **private, non-fork mirror** with a protected `main` branch. For a personal account, confirm that the plan supports [protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) and deployment environments in private repositories. Mirror reviewed code without changing its commit SHA. Never give the public repository or its workflows access to the private package.
 2. Bootstrap `ghcr.io/OWNER/apartment-gateway` with a harmless tagged image, not a household image. Keep it private and link it only to the private mirror. Turn off inherited permissions. Grant the mirror Actions write access; grant the pull account read access only. Check [package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility) and verify an unrelated account cannot pull. Anonymous denial alone does not prove the access list is correct.
 3. Set the mirror repository variable `GATEWAY_PUBLISHER` to its exact `owner/repo`. Restrict the `gateway-release` environment to `main`, with reviewer approval where available. For Enterprise Cloud private attestations, set `GATEWAY_SIGNED_PROVENANCE=true` and require `signed: true` below. Without that feature, the controller verifies the authenticated Actions run and artifact digest, **not a cryptographic signature**.
 4. In [1Password](../reference/secrets.md#secrets), set `evidence` to a fine-grained token for this mirror only, with Actions and Contents read (also Attestations read for signed builds). Set `username` and `credential` to the pull account and a classic token scoped to `read:packages`. Only the Mac uses these. The Pi receives a temporary pull bearer for this package. No deploy credentials belong in Actions.
@@ -188,6 +188,8 @@ gateway
 ```
 
 Record the plan's Compose hash with the selection. After approval only, run `gateway -e "gateway_approve=${APPROVAL:?}"` with that exact plan digest. Do not save approval in the selection. The gateway briefly restarts. A new build must deny anonymous reads, pair a temporary viewer, reject replay, receive an HA snapshot and revoke the viewer. A failed switch attempts to restore the previous service, or stops the failed first installation. If recovery fails, inspect the host before retrying.
+
+If the controller loses power or disconnects, run a fresh plan. A `pending` fingerprint means the switch was interrupted. An unverified candidate cannot automatically restart. On the next approved switch, the controller recovers the last committed service first. If the running container does not match the recorded switch, stop and inspect it rather than removing it by name.
 
 For offline rollback, select the **previous** saved file, change `gateway_operation` to `rollback` and set `gateway_compose_sha256` to its recorded Compose hash. Plan and approve again. No GitHub, vault or live feed is needed. Do not prune retained images or restore an old viewer database. Changes to the package or origin require pairing again, even after rollback.
 

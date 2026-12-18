@@ -3,6 +3,7 @@
 import json
 import os
 import secrets
+import signal
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -31,6 +32,20 @@ class LocalImages(activate.Docker):
     def check_paths(self, release):
         for volume in self.volumes:
             self.run('volume', 'inspect', volume)
+
+
+def interrupt_before_readiness():
+    """Only kill the disposable activation worker, never the caller or Docker."""
+    class Interrupted(LocalImages):
+        def run(self, *args, extra=None):
+            if args[0] == 'exec' and 'ready.py' in args:
+                os.kill(os.getpid(), signal.SIGKILL)
+            return super().run(*args, extra=extra)
+
+    parts, project, images, volumes, request, work = json.load(sys.stdin)
+    engine = Interrupted(parts, project, images)
+    engine.volumes = volumes
+    activate.transact(request, Path(work) / 'compose.yaml', root=Path(work), docker=engine)
 
 
 def main(wheel):
@@ -79,7 +94,6 @@ def main(wheel):
         config['volumes'] = volumes
         service['volumes'] = [f'{key}:{target}' + ('' if key in ('lan', 'state') else ':ro')
                               for key, target in mounts.items()]
-        service['restart'] = 'no'
         service['healthcheck']['interval'] = '1s'
         path = root / 'compose.yaml'
         path.write_text(json.dumps(config))
@@ -98,7 +112,12 @@ def main(wheel):
             retained = root / 'releases' / state['current'] / 'compose.yaml'
             item = docker.container({str(retained)})
             assert item and item.image == docker.images[expected] and item.healthy
+            assert restart_policy(item.cid) == 'unless-stopped'
             return item.cid
+
+        def restart_policy(cid):
+            info, = json.loads(docker.run('container', 'inspect', cid))
+            return info['HostConfig']['RestartPolicy']['Name']
 
         initial = change('deploy', a, 'none')
         before = running(initial, first)
@@ -116,6 +135,21 @@ def main(wheel):
         running(initial, first)
         # Promote a different build, roll back without registry auth, recover a stopped service.
         path.write_bytes((root / 'releases' / str(initial['current']) / 'compose.yaml').read_bytes())
+        request = b | {'action': 'deploy', 'expected_current': initial['current']}
+        child = subprocess.run(
+            [sys.executable, '-B', '-c', 'import gateway_rollout as lab; lab.interrupt_before_readiness()'],
+            input=json.dumps([parts, project, docker.images, docker.volumes, request, str(root)]),
+            cwd=HERE, text=True, check=False, timeout=60,
+        )
+        assert child.returncode == -signal.SIGKILL
+        plan = change('plan', b, initial['current'])
+        assert plan['current'] == initial['current'] and plan['pending'] == plan['candidate']
+        abandoned = docker.container({str(root / 'releases' / plan['pending'] / 'compose.yaml')})
+        assert abandoned and abandoned.image == image and restart_policy(abandoned.cid) == 'no'
+        # Reconcile to last good before a separately approved promotion.
+        recovered = change('deploy', a, initial['current'])
+        running(recovered, first)
+        assert not change('plan', b, initial['current']).get('pending')
         upgraded = change('deploy', b, initial['current'])
         running(upgraded, second)
         docker.run('container', 'stop', '--timeout', '1', peer)
@@ -124,7 +158,7 @@ def main(wheel):
         docker.run('container', 'stop', '--timeout', '2', running(restored, first))
         assert change('deploy', a, restored['current'])['changed']
         running(restored, first)
-    print('PASS: networkless Compose update, health rollback, offline rollback and stopped service recovery')
+    print('PASS: Compose promotion, failed health, killed activation, offline rollback and stopped service recovery')
 
 
 if __name__ == '__main__':

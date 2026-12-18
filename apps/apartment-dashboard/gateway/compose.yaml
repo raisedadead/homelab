@@ -8,7 +8,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    restart: unless-stopped
+    # Activation enables restart only after the candidate passes readiness.
+    restart: 'no'
     # Only the private display socket and the host's fixed HA relay are reachable.
     network_mode: none
     environment:

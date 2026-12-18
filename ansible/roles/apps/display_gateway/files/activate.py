@@ -122,14 +122,35 @@ def load(store):
         directory(store, owners={os.geteuid()}, mode=0o700)
     state = store / 'state.json'
     if not os.path.lexists(state):
-        return {'current': NONE, 'previous': NONE}, None
+        return {'current': NONE, 'previous': NONE}, None, None
     data = json.loads(read(state), object_pairs_hook=unique)
-    require(isinstance(data, dict) and data.keys() == {'current', 'previous'} and matches(HEX, data['current'])
-            and (data['previous'] == NONE or matches(HEX, data['previous'])) and data['current'] != data['previous'],
-            'Invalid gateway activation state')
-    if data['previous'] != NONE:
-        retained(store, data['previous'])
-    return data, retained(store, data['current'])
+    invalid = 'Invalid gateway activation state'
+    require(isinstance(data, dict), invalid)
+    pending = None
+    if 'pending' in data:
+        pending = data.pop('pending')
+        require(isinstance(pending, dict) and pending.keys() == {'candidate', 'image_id'}
+                and matches(HEX, pending['candidate']) and matches(f'sha256:{HEX}', pending['image_id']), invalid)
+    require(data.keys() == {'current', 'previous'}, invalid)
+    current, previous = data['current'], data['previous']
+    if current == NONE:
+        require(pending and previous == NONE, invalid)
+    else:
+        require(matches(HEX, current) and (previous == NONE or matches(HEX, previous)) and current != previous, invalid)
+    if pending and pending['candidate'] not in (current, previous):
+        retained(store, pending['candidate'])
+    if previous != NONE:
+        retained(store, previous)
+    return data, retained(store, current) if current != NONE else None, pending
+
+
+def _publish(store, pointer):
+    state = store / 'state.json'
+    if pointer is None:
+        state.unlink()
+    else:
+        pointer.replace(state)
+    sync_directory(store)
 
 
 def save(store, key, release, compose):
@@ -205,6 +226,7 @@ class Docker:
         require(config['name'] == self.project and config['services'].keys() == {'display'}, 'Unexpected project')
         service = config['services']['display']
         require(service['image'] == image_id and service['network_mode'] == 'none' and service['pull_policy'] == 'never'
+                and service.get('restart', 'no') == 'no' and 'restart_policy' not in service.get('deploy', {})
                 and not any(key in service for key in ('build', 'container_name', 'ports')),
                 'Expected the isolated gateway service')
         return image_id
@@ -232,26 +254,61 @@ class Docker:
         healthy = state['Running'] and not state['Paused'] and state.get('Health', {}).get('Status') == 'healthy'
         return Container(cid, path, item['Image'], healthy)
 
-    def start(self, path, release, image_id):
+    def _enable_restart(self, cid):
+        self.run('container', 'update', '--restart=unless-stopped', cid)
+
+    def start(self, path, release, image_id, *, verify_feed=False):
         self.compose(path, release, image_id, 'up', '--pull', 'never', '--no-build', '--no-deps',
                      '--force-recreate', '--wait', '--wait-timeout', '120', 'display')
         item = self.container({str(path)})
-        require(item and item.image == image_id and item.healthy, 'Gateway failed image or health verification')
+        if not item or item.image != image_id or not item.healthy:
+            raise ActivationError('Gateway failed image or health verification')
+        if verify_feed:
+            # Health's 401 proves isolation, not functional HA access. Only a
+            # new promotion needs the live feed; restoration must work offline.
+            self.run('exec', item.cid, 'python', '-EsB', 'ready.py', release['origin'])
+            require(self.container({str(path)}) == item, 'Gateway changed during readiness verification')
+        self._enable_restart(item.cid)
 
-    def restore(self, path, prior, current, old_id):
+    def restore(self, path, image_id, prior, current, old_id):
         allowed = {str(path)}
         if current:
             allowed.add(str(prior))
         item = self.container(allowed)
-        if item:
-            if current and item.config == str(prior) and item.image == old_id and item.healthy:
-                return
-            # Even if the old release cannot restart, don't leave an unverified
-            # candidate behind under an automatic restart policy.
-            self.run('container', 'rm', '--force', item.cid)
-            require(not self.container(allowed), 'Failed to stop unverified gateway')
+        if item and item.config == str(path):
+            require(item.image == image_id, 'Unexpected gateway image')
+            if path != prior:
+                # Stop the exact trial even if the old package is unavailable.
+                self.run('container', 'rm', '--force', item.cid)
+                require(not self.container(allowed), 'Failed to stop unverified gateway')
+                item = None
         if current:
-            self.start(prior, current, old_id)
+            if old_id is None:
+                old_id = self.prepare(prior, current)
+            if item:
+                require(item.image == old_id, 'Unexpected gateway image')
+            if item and item.healthy:
+                self._enable_restart(item.cid)
+            else:
+                self.start(prior, current, old_id)
+        return old_id
+
+
+def _recover(store, state, current, pending, docker, old_id=None):
+    path = store / pending['candidate'] / 'compose.yaml'
+    prior = store / state['current'] / 'compose.yaml'
+    try:
+        old_id = docker.restore(path, pending['image_id'], prior, current, old_id)
+        if current:
+            with TemporaryDirectory(dir=store) as stage:
+                pointer = Path(stage) / 'state.json'
+                write(pointer, encode(state))
+                _publish(store, pointer)
+        else:
+            _publish(store, None)
+        return old_id
+    except (ActivationError, *FAILURES):
+        raise ActivationError('Gateway recovery failed; inspect the service before retrying') from None
 
 
 def transact(request, compose_path=None, *, root, docker):
@@ -264,25 +321,32 @@ def transact(request, compose_path=None, *, root, docker):
     candidate = fingerprint(release)
     store = root / 'releases'
     with locked(root, plan):
-        state, current = load(store)
+        state, current, pending = load(store)
         if not plan:
             require(expected == state['current'], 'Current release changed; plan again')
+        compose = None
         if compose_path is not None:
             compose = read(compose_path, staged=True)
             require(sha256(compose).hexdigest() == release['compose_sha256'], 'Compose digest mismatch')
-            if not plan:
-                save(store, candidate, release, compose)
         else:
             require(candidate == state['previous'], 'Only the exact retained previous release can be restored')
         if plan:
+            if pending:
+                state['pending'] = pending['candidate']
             return dict(state, changed=False, candidate=candidate)
 
+        same = candidate == state['current']
+        old_id = None
+        if pending:
+            old_id = _recover(store, state, current, pending, docker)
+            if same:
+                return dict(state, changed=True)
+        if compose is not None:
+            save(store, candidate, release, compose)
         path = store / candidate / 'compose.yaml'
         prior = store / state['current'] / 'compose.yaml'
         image_id = docker.prepare(path, release)
-        same = candidate == state['current']
-        old_id = None
-        if current:
+        if current and old_id is None:
             old_id = image_id if same else docker.prepare(prior, current)
         item = docker.container({str(prior)} if current else set())
         if item:
@@ -290,28 +354,24 @@ def transact(request, compose_path=None, *, root, docker):
             if same and item.healthy:
                 return dict(state, changed=False)
 
-        # Prepare the entire pointer pair before stopping the prior gateway.
-        # Only the successful health + identity check commits it, in one rename.
+        # Journal the exact local image alongside the still-trusted pair before
+        # Compose can change anything. Promotion clears the journal in one rename.
+        pending = {'candidate': candidate, 'image_id': image_id}
         next_state = state if same else {'current': candidate, 'previous': state['current']}
         with TemporaryDirectory(dir=store) as stage:
-            pending = Path(stage) / 'state.json'
-            write(pending, encode(next_state))
+            marker = Path(stage) / 'pending.json'
+            commit = Path(stage) / 'state.json'
+            write(marker, encode(dict(state, pending=pending)))
+            write(commit, encode(next_state))
+            _publish(store, marker)
             try:
-                docker.start(path, release, image_id)
-                if not same and action == 'deploy':
-                    # A 401 proves isolation, not functional HA access. Only new
-                    # promotions require a live feed; recovery must work offline.
-                    active = docker.container({str(path)})
-                    require(active and active.image == image_id and active.healthy)
-                    docker.run('exec', active.cid, 'python', '-EsB', 'ready.py', release['origin'])
-                pending.replace(store / 'state.json')
+                docker.start(path, release, image_id, verify_feed=not same and action == 'deploy')
+                _publish(store, commit)
             except (ActivationError, *FAILURES):
-                try:
-                    docker.restore(path, prior, current, old_id)
-                except (ActivationError, *FAILURES):
-                    raise ActivationError('Gateway recovery failed; inspect the service before retrying') from None
+                if not commit.exists():  # The rename succeeded; never undo a committed switch.
+                    raise
+                _recover(store, state, current, pending, docker, old_id)
                 raise ActivationError('Activation failed; prior gateway restored or initial gateway stopped') from None
-        sync_directory(store)
         return dict(next_state, changed=True)
 
 

@@ -13,6 +13,10 @@ from unittest.mock import patch
 from roles.apps.display_gateway.files import activate
 
 
+class PowerCut(BaseException):
+    """Bypass in-process recovery, leaving the daemon and disk for the next invocation."""
+
+
 class LocalEngine(activate.Docker):
     def __init__(self):
         super().__init__([], 'gateway-test', {})
@@ -43,10 +47,16 @@ class LocalEngine(activate.Docker):
             return self.item['Id'].encode() if self.item else b''
         if args[:2] == ('container', 'inspect'):
             return json.dumps([self.item]).encode()
+        if args[:3] == ('container', 'update', '--restart=unless-stopped') and args[3:] == (self.existing_item['Id'],):
+            self.existing_item['HostConfig']['RestartPolicy']['Name'] = 'unless-stopped'
+            return b''
         if args[:3] == ('container', 'rm', '--force') and args[3] == self.existing_item['Id']:
             self.item = None
             return b''
-        if args[0] == 'exec':
+        if args[0] == 'exec' and args[1] == self.existing_item['Id']:
+            if self.failure == 'power-cut':
+                self.failure = None
+                raise PowerCut
             if self.failure == 'disconnected':
                 self.failure = None
                 raise subprocess.CalledProcessError(1, args)
@@ -56,20 +66,21 @@ class LocalEngine(activate.Docker):
         path = args[args.index('-f') + 1]
         image = 'sha256:' + extra['DISPLAY_IMAGE_SHA256']
         if 'config' in args:
-            service = {'image': image, 'network_mode': 'none', 'pull_policy': 'never'}
+            service = {'image': image, 'network_mode': 'none', 'pull_policy': 'never', 'restart': 'no'}
             return json.dumps({'name': self.project, 'services': {'display': service}}).encode()
         if ('up' not in args or '--no-build' not in args or args[args.index('--pull') + 1] != 'never'
                 or '--wait' not in args or args[-1] != 'display'):
             raise AssertionError('Expected an offline health-gated switch')
         self.starts.append((Path(path).read_bytes(), extra))
         failure = self.failure
-        if failure != 'disconnected':
+        if failure not in ('disconnected', 'power-cut'):
             self.failure = None
         self.item = {
-            'Id': 'c' * 64, 'Name': f'/{self.project}-display-1',
+            'Id': f'{len(self.starts):064x}', 'Name': f'/{self.project}-display-1',
             'Config': {'Labels': {'com.docker.compose.project': self.project, 'com.docker.compose.service': 'display',
                                   'com.docker.compose.project.config_files': path}},
-            'HostConfig': {'NetworkMode': 'none'}, 'Image': 'sha256:' + 'f' * 64 if failure == 'wrong' else image,
+            'HostConfig': {'NetworkMode': 'none', 'RestartPolicy': {'Name': 'no'}},
+            'Image': 'sha256:' + 'f' * 64 if failure == 'wrong' else image,
             'State': {'Running': True, 'Paused': False,
                       'Health': {'Status': 'unhealthy' if failure == 'health' else 'healthy'}},
         }
@@ -192,25 +203,115 @@ class GatewayActivation(unittest.TestCase):
         self.assertEqual(len(self.engine.starts), 1)
 
     def test_failed_initial_activation_removes_only_its_container(self):
-        self.engine.failure = 'wrong'
+        self.engine.failure = 'disconnected'
         with self.assertRaises(activate.ActivationError):
             self.run_action(self.first, 'a')
         self.assertIsNone(self.engine.item)
         self.assertEqual(self.run_action(self.first, 'a', action='plan')['current'], 'none')
 
-    def test_failed_health_identity_wait_or_state_commit_restores_prior_tuple(self):
+    def test_failed_health_wait_or_state_commit_restores_prior_tuple(self):
         first = self.run_action(self.first, 'a')['current']
-        for failure in ('health', 'wrong', 'timeout', 'disconnected'):
+        for failure in ('health', 'timeout', 'disconnected'):
             self.engine.failure = failure
             with self.subTest(failure=failure), self.assertRaises(activate.ActivationError):
                 self.run_action(self.second, 'b', expected=first)
             self.assertEqual(self.engine.starts[-1], self.engine.starts[0])
             self.assertEqual(self.engine.existing_item['State']['Health']['Status'], 'healthy')
-        with patch.object(Path, 'replace', side_effect=OSError), self.assertRaises(activate.ActivationError):
+            self.assertEqual(self.engine.existing_item['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+
+        replace = Path.replace
+
+        def fail_commit(source, target):
+            if target.name == 'state.json' and json.loads(source.read_bytes())['current'] != first:
+                raise OSError
+            return replace(source, target)
+
+        with patch.object(Path, 'replace', fail_commit), self.assertRaises(activate.ActivationError):
             self.run_action(self.second, 'b', expected=first)
         self.assertEqual(self.engine.starts[-1], self.engine.starts[0])
         state = self.run_action(self.second, 'b', action='plan')
         self.assertEqual((state['current'], state['previous']), (first, 'none'))
+
+    def interrupt(self, release, path, expected='none'):
+        self.engine.failure = 'power-cut'
+        with self.assertRaises(PowerCut):
+            self.run_action(release, path, expected=expected)
+        item = self.engine.existing_item
+        self.assertEqual(item['HostConfig']['RestartPolicy']['Name'], 'no')
+        return item
+
+    def test_interrupted_initial_trial_is_stopped_and_rechecked_despite_healthy_status(self):
+        trial = self.interrupt(self.first, 'a')
+        self.engine.calls.clear()
+        plan = self.run_action(self.second, 'b', action='plan')
+        self.assertEqual(plan, {'current': 'none', 'previous': 'none', 'changed': False,
+                                'candidate': activate.fingerprint(self.second), 'pending': activate.fingerprint(self.first)})
+        with self.assertRaisesRegex(activate.ActivationError, 'changed'):
+            self.run_action(self.first, 'a', expected=plan['pending'])
+        self.assertFalse(self.engine.calls)
+        self.assertIs(self.engine.item, trial)
+
+        result = self.run_action(self.first, 'a')
+        self.assertEqual(result, {'current': plan['pending'], 'previous': 'none', 'changed': True})
+        self.assertIn(('container', 'rm', '--force', trial['Id']), self.engine.calls)
+        active = self.engine.existing_item
+        self.assertNotEqual(active['Id'], trial['Id'])
+        self.assertIn(('exec', active['Id'], 'python', '-EsB', 'ready.py', self.first['origin']), self.engine.calls)
+        self.assertEqual(active['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+        self.assertNotIn('pending', self.run_action(self.first, 'a', action='plan'))
+
+    def test_interrupted_upgrade_restores_current_before_authorized_rollback(self):
+        first, second = self.upgrade()
+        third = self.release('c', '3')
+        self.interrupt(third, 'c', second)
+        plan = self.run_action(self.first, action='plan')
+        self.assertEqual((plan['current'], plan['previous'], plan['pending']), (second, first, activate.fingerprint(third)))
+        result = self.run_action(self.first, action='rollback', expected=second)
+        self.assertEqual(result, {'current': first, 'previous': second, 'changed': True})
+        self.assertEqual(self.engine.starts[3:], [self.engine.starts[1], self.engine.starts[0]])
+        self.assertEqual(self.engine.existing_item['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+
+    def test_interrupted_trial_does_not_authorize_removing_another_compose_project_file(self):
+        trial = self.interrupt(self.first, 'a')
+        trial['Config']['Labels']['com.docker.compose.project.config_files'] = '/different/compose.yaml'
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, 'b')
+        self.assertIs(self.engine.item, trial)
+        self.assertEqual(len(self.engine.starts), 1)
+        self.assertEqual(self.run_action(self.second, 'b', action='plan')['pending'], activate.fingerprint(self.first))
+
+    def test_wrong_image_is_never_removed_or_replaced_during_failure_or_retry(self):
+        first = self.run_action(self.first, 'a')['current']
+        self.engine.failure = 'wrong'
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, 'b', expected=first)
+        trial = self.engine.existing_item
+        self.assertEqual(trial['HostConfig']['RestartPolicy']['Name'], 'no')
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, 'a', expected=first)
+        self.assertIs(self.engine.item, trial)
+        self.assertEqual(len(self.engine.starts), 2)
+        self.assertNotIn(('container', 'rm', '--force', trial['Id']), self.engine.calls)
+        self.assertEqual(self.run_action(self.first, 'a', action='plan')['pending'], activate.fingerprint(self.second))
+
+    def test_power_cut_after_commit_does_not_revert_the_promoted_gateway(self):
+        first = self.run_action(self.first, 'a')['current']
+        second = activate.fingerprint(self.second)
+        replace = Path.replace
+
+        def cut_after_commit(source, target):
+            result = replace(source, target)
+            if target.name == 'state.json' and json.loads(target.read_bytes())['current'] == second:
+                raise PowerCut
+            return result
+
+        with patch.object(Path, 'replace', cut_after_commit), self.assertRaises(PowerCut):
+            self.run_action(self.second, 'b', expected=first)
+        self.assertNotIn('pending', self.run_action(self.second, 'b', action='plan'))
+        result = self.run_action(self.second, 'b', expected=second)
+        self.assertEqual(result, {'current': second, 'previous': first, 'changed': False})
+        self.assertEqual(len(self.engine.starts), 2)
+        self.assertEqual(self.engine.existing_item['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
 
     def test_unrelated_project_resource_is_not_recreated_or_removed(self):
         first = self.run_action(self.first, 'a')['current']
