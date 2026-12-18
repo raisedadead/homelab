@@ -32,9 +32,10 @@ try {
   page.on('websocket', () => { failed = true; });
   const view = key => page.locator(`#stage[data-view="${key}"]`).waitFor();
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 &&
-    [...document.querySelectorAll('a,button')].every(el => {
+    [...document.querySelectorAll('a,button,select')].every(el => {
       const r = el.getBoundingClientRect();
-      return !r.width || (r.width >= 43.9 && r.height >= 43.9 && r.left >= -1 && r.right <= innerWidth + 1);
+
+      return !r.width || (r.width >= 47.9 && r.height >= 47.9 && r.left >= -1 && r.right <= innerWidth + 1);
     }));
   const art = page.locator('.drawing img');
   const home = async () => {
@@ -44,11 +45,12 @@ try {
     check(await page.locator('[data-room]').count() === data.rooms.length);
   };
   for (const colorScheme of ['light', 'dark']) {
-    await page.emulateMedia({ colorScheme });
     for (const [width, height] of [[1920,1080], [1920,1007], [1440,900], [1280,720], [390,844], [320,660]]) {
       step = `${colorScheme} ${width} overview`;
       await page.setViewportSize({ width, height });
       await home();
+      await page.getByRole('combobox', { name: 'Appearance' }).selectOption(colorScheme);
+      check(await page.locator('html').getAttribute('data-theme') === (colorScheme === 'light' ? 'day' : 'night'));
       step = `${colorScheme} ${width} plan`;
       await page.locator('[data-room]').first().tap();
       await view('plan');

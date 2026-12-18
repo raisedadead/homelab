@@ -163,14 +163,6 @@ button { -webkit-user-select: none; user-select: none; }
 #stage:has(dialog[open]) { overflow: hidden; }
 .page { min-height: calc(var(--screen) - var(--bar)); }
 .page:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.theme {
-  width: var(--control);
-  height: var(--control);
-  flex: none;
-  border: 1px solid var(--edge);
-  border-radius: 50%;
-  background: var(--key);
-}
 
 /* Daylight: the clock and the shoreline share the sky; the room rail grows
    independently when a home has more rooms than fit in a single row. */
@@ -264,19 +256,18 @@ button { -webkit-user-select: none; user-select: none; }
 .destinations, .utilities { display: flex; align-items: center; gap: inherit; }
 .destinations { margin-inline-start: auto; }
 .bar a, .frame-menu { flex: none; gap: .4em; min-height: var(--control); padding-inline: .65em; font-weight: 600; }
-.bar .clock { color: var(--muted); }
+.clock { color: var(--muted); }
 .clock time { font-size: 1.24em; font-weight: 500; letter-spacing: -.035em; white-space: nowrap; }
 .bar .primary { padding-inline: 1.05em; }
-.bar :is(.back, .devices), .close-card {
+.bar .devices, .card-header .clock, .close-card {
   flex: none;
   width: var(--control);
   min-height: var(--control);
   padding: 0;
   font-size: 1.25em;
 }
-.bar :is(.back, .primary, .devices) { background: var(--key, var(--bg)); border-radius: 1.1em; }
+.bar :is(.clock, .primary, .devices) { background: var(--key, var(--bg)); border-radius: 1.1em; }
 .bar .destinations [aria-current], [data-scheme="daylight"] .bar .primary { background: var(--accent); color: var(--on-accent); }
-.bar .theme { border-color: var(--edge, var(--dl-ring)); }
 .bar .utilities { margin-inline-start: clamp(.3em, 1.2vw, 2em); }
 .atlas, .catalog {
   padding: var(--gap) var(--gutter) max(2.3dvh, env(safe-area-inset-bottom));
@@ -400,7 +391,8 @@ button { -webkit-user-select: none; user-select: none; }
 .card-names { flex: 1; min-width: 0; }
 .card-header .location { margin: 0 0 .18em; }
 .card-header h2 { font-size: 1.4em; }
-.close-card { background: var(--key); }
+.card-header .clock time { display: none; }
+.card-header .clock, .close-card { background: var(--key); }
 .symbol { color: var(--muted); font-size: 1.85em; }
 .symbol svg { display: block; }
 .technical { margin-top: .65em; border-top: 1px solid var(--line); }
@@ -465,7 +457,7 @@ button { -webkit-user-select: none; user-select: none; }
   .home .room svg:first-child { font-size: 1.25em; }
   .bar { gap: 4px; }
   .bar a { padding-inline: .42em; }
-  .bar .clock { padding: 0; }
+  .bar .clock { padding: 0; font-size: 1.25em; }
   .bar .utilities { margin: 0; }
   .clock time { display: none; }
   .bar .primary { padding-inline: .55em; }
@@ -474,6 +466,8 @@ button { -webkit-user-select: none; user-select: none; }
 @media (max-width: 24rem) {
   .bar { gap: 2px; padding-inline: 4px; }
   .bar .primary { flex-direction: column; gap: 0; padding-inline: .1em; border-radius: .75em; }
+  .card-header { display: grid; grid-template-columns: 1fr auto auto; }
+  .card-names { grid-area: 2 / 1 / auto / -1; }
   .rooms .room { padding-inline: 0; }
   .rooms .room strong { font-size: 1em; }
   .room .value { font-size: .9rem; }
@@ -494,4 +488,45 @@ button { -webkit-user-select: none; user-select: none; }
   .card-names { min-width: min(100%, 6em); }
   .panel h1, .section-link { flex-wrap: wrap; }
   .panel h1 span, .section-link span { min-width: 0; }
+}
+
+.theme {
+  position: relative;
+  flex: none;
+  width: 6.25em;
+  height: var(--control);
+  border-radius: 1.1em;
+  background: var(--key);
+}
+.theme span {
+  position: absolute;
+  inset-inline-start: .6em;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  pointer-events: none;
+}
+.theme select {
+  width: 100%;
+  height: 100%;
+  padding-inline-start: 2.15em;
+  border: 1px solid var(--edge, var(--dl-ring));
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.theme select:focus-visible { outline: 3px solid currentColor; outline-offset: -4px; }
+@media (max-width: 40rem) {
+  .theme { width: var(--control); border-radius: .75em; }
+  .theme span { inset: 3px 0 auto; justify-content: center; transform: none; }
+  .theme select {
+    appearance: none;
+    padding: 20px 0 0;
+    text-align: center;
+    font-size: max(16px, 1rem);
+  }
 }

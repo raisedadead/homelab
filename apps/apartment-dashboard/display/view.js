@@ -7,24 +7,53 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   const pages = createPages(roster, planUrl, signal, widgets, navigate);
   const { routes, directory, card } = pages;
   const theme = document.documentElement.dataset;
-  const toggle = element('button', 'theme');
-  toggle.dataset.themeToggle = '';
-  function setTheme(day) {
-    theme.theme = day ? 'day' : 'night';
-    toggle.innerHTML = icon(day ? 'moon' : 'sun');
-    toggle.setAttribute('aria-label', day ? 'Switch to night' : 'Switch to day');
+  const toggle = element('div', 'theme');
+  const indicator = element('span', '');
+  const appearance = element('select', '');
+  appearance.dataset.themeToggle = '';
+  appearance.setAttribute('aria-label', 'Appearance');
+  appearance.title = 'Appearance · Auto uses light from 07:00 to 22:00 local time';
+  appearance.add(new Option('Light', 'light'));
+  appearance.add(new Option('Dark', 'dark'));
+  appearance.add(new Option('Auto', 'auto'));
+  toggle.append(indicator, appearance);
+
+  const preferenceKey = 'apartment-dashboard.appearance';
+
+  if (!theme.preference) {
+    try {
+      theme.preference = localStorage.getItem(preferenceKey) ?? 'auto';
+    } catch {
+      theme.preference = 'auto';
+    }
   }
-  setTheme(theme.preference ? theme.preference === 'day' : !matchMedia('(prefers-color-scheme: dark)').matches);
-  toggle.onclick = () => {
-    setTheme(theme.theme !== 'day');
-    theme.preference = theme.theme;
+
+  appearance.value = ['light', 'dark'].includes(theme.preference) ? theme.preference : 'auto';
+
+  function setTheme(now) {
+    const hour = now.getHours();
+    const day = appearance.value === 'light' || (appearance.value === 'auto' && hour >= 7 && hour < 22);
+    const next = day ? 'day' : 'night';
+
+    if (theme.theme !== next || !indicator.firstChild) {
+      theme.theme = next;
+      indicator.innerHTML = icon(day ? 'sun' : 'moon');
+    }
+  }
+
+  appearance.onchange = () => {
+    theme.preference = appearance.value;
+    setTheme(new Date());
+
+    try {
+      localStorage.setItem(preferenceKey, appearance.value);
+    } catch {
+      // Keep the choice for this document even when the browser blocks storage.
+    }
   };
 
   const bar = element('header', 'bar');
-  const back = link('overview', 'back', 'back');
-  back.title = 'Back';
-  back.setAttribute('aria-label', back.title);
-  back.dataset.back = '';
+  const cardClose = card.querySelector('.close-card');
   const clock = link('overview', 'clock', 'clock');
   clock.setAttribute('aria-label', 'Clock');
   clock.title = 'Clock';
@@ -39,7 +68,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   navigation.append(home, devices);
   const utilities = element('div', 'utilities');
   utilities.append(toggle);
-  bar.append(back, clock, navigation, utilities);
+  bar.append(clock, navigation, utilities);
 
   if (widgets?.frame) bar.append(widgets.frame);
   const page = element('div', 'page');
@@ -48,21 +77,22 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   announcement.setAttribute('role', 'status');
   root.replaceChildren(bar, page, announcement);
 
-  const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
-  const hour = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   let tick, idle;
   function updateClock() {
     clearTimeout(tick);
     const now = new Date();
-    label(time, hour.format(now));
+    setTheme(now);
+    // Resolve the local zone afresh after travel or a system time-zone change.
+    label(time, now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
     label(pages.time, time.textContent);
-    label(pages.date, day.format(now));
+    label(pages.date, now.toLocaleDateString(undefined, { dateStyle: 'full' }));
     if (!document.hidden) tick = setTimeout(updateClock, 60000 - now.getTime() % 60000);
   }
 
   // Only opaque route keys enter the URL. Keep scroll offsets and elements in
   // memory per visit, never in browser state; idle invalidates Forward too.
-  let session, index, current;
+  let session, index, current, visiblePage;
+  let dismissingCard = false;
   const visits = [];
   const originalTitle = document.title;
   const originalScroll = history.scrollRestoration;
@@ -84,60 +114,72 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
 
     if (current.view === 'plan') visit.panel = pages.panel.scrollTop;
   }
+
+  function showPage({ target, top, panel }) {
+    const { view, node } = target;
+
+    if (visiblePage !== target) {
+      visiblePage = target;
+      const overview = view === 'overview';
+      theme.scheme = overview ? 'daylight' : 'atlas';
+      clock.hidden = overview;
+      navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
+
+      if (target === directory) home.setAttribute('aria-current', 'page');
+
+      if (view === 'devices') devices.setAttribute('aria-current', 'page');
+      pages.select(target);
+
+      if (page.firstElementChild !== node) page.replaceChildren(node);
+    }
+
+    pages.render(target);
+    root.scrollTop = top ?? 0;
+
+    if (view === 'plan') pages.panel.scrollTop = panel ?? 0;
+  }
   function show(position) {
     const saved = visits[position];
     const leavingCard = current?.view === 'device';
     index = position;
     current = saved.target;
-    const { view, node, name } = current;
+    const { view, name } = current;
     root.dataset.view = view;
     widgets?.select?.(current);
 
-    if (view === 'device') {
-      pages.select(current);
-      root.append(card);
-
-      widgets?.moveScenarios?.(card);
-      pages.render(current);
-      card.showModal();
-      card.scrollTop = 0;
-      document.title = `Device · ${originalTitle}`;
-      label(announcement, `${current.group.name} · ${name}`);
-      activity();
-
-      return;
-    }
-
     if (leavingCard) {
       card.close();
-
+      bar.prepend(clock);
       widgets?.moveScenarios?.(null);
       card.remove();
     }
 
-    const overview = view === 'overview';
-    theme.scheme = overview ? 'daylight' : 'atlas';
-    back.hidden = clock.hidden = overview;
-
-    if (!overview) back.href = '#' + visits[index - 1].target.path;
-    navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
-
-    if (current === directory) home.setAttribute('aria-current', 'page');
-
-    if (view === 'devices') devices.setAttribute('aria-current', 'page');
     // Browser history can retain titles: never put household labels there.
-    document.title = overview ? originalTitle : `${view === 'plan' ? 'Home' : 'Devices'} · ${originalTitle}`;
+    if (view === 'device') {
+      // Native Back from Clock can reopen the card without visiting its room first.
+      const parent = visits[index - 1];
+      dismissingCard = false;
 
-    if (!leavingCard || page.firstElementChild !== node) pages.select(current);
+      if (visiblePage !== parent.target) showPage(parent);
+      pages.select(current);
+      root.append(card);
+      // The bar is inert while the modal is open. Move the one shortcut inside.
+      cardClose.before(clock);
+      widgets?.moveScenarios?.(card);
+      pages.render(current);
+      card.showModal();
+      card.scrollTop = 0;
 
-    if (page.firstElementChild !== node) page.replaceChildren(node);
-    render();
-    root.scrollTop = saved.top ?? 0;
-
-    if (view === 'plan') pages.panel.scrollTop = saved.panel ?? 0;
-    const focus = saved.focus?.isConnected && !saved.focus.hidden ? saved.focus : page;
-    focus.focus({ preventScroll: true });
-    label(announcement, name);
+      if (card.contains(saved.focus)) saved.focus.focus();
+      document.title = `Device · ${originalTitle}`;
+      label(announcement, `${current.group.name} · ${name}`);
+    } else {
+      showPage(saved);
+      document.title = view === 'overview' ? originalTitle : `${view === 'plan' ? 'Home' : 'Devices'} · ${originalTitle}`;
+      const focus = root.contains(saved.focus) && !saved.focus.hidden ? saved.focus : page;
+      focus.focus({ preventScroll: focus === page || saved.top != null });
+      label(announcement, name);
+    }
     activity();
   }
   function reset() {
@@ -173,14 +215,18 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   }
 
   card.addEventListener('close', () => {
-    if (!card.open && current.view === 'device') history.back();
+    // A queued close from Clock may arrive alongside Escape after a quick Back.
+    // Only the first close of the current card may request a history traversal.
+    if (card.open || current.view !== 'device' || dismissingCard) return;
+    dismissingCard = true;
+    history.back();
   }, { signal });
   root.addEventListener('click', event => {
     const anchor = event.target.closest('a');
     if (!anchor || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (anchor === back) return history.back();
-    if (anchor === clock) return reset();
+
+    if (anchor === clock) widgets?.cancel?.();
     navigate(routes.get(anchor.hash.slice(1)), anchor);
   }, { signal });
   window.addEventListener('popstate', ({ state }) => {
@@ -189,7 +235,8 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     show(state.index);
   }, { signal });
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && index > 0 && !event.repeat && !document.querySelector('dialog[open]')) {
+    if (event.key === 'Escape' && visiblePage === current && current.view !== 'overview' &&
+        !event.repeat && !document.querySelector('dialog[open]')) {
       history.back();
     }
   }, { signal });
@@ -219,7 +266,11 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   updateClock();
   reset();
   if (initial && initial !== current) {
-    if (initial.group) visit(initial.group);
+    if (initial.group) {
+      visit(initial.group);
+      // A fresh device link has no invoker. Dismiss to its row, scrolling it into view.
+      visits[index].focus = initial.row;
+    }
     visit(initial);
   }
   return render;

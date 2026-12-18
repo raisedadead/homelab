@@ -84,6 +84,15 @@ try {
   // Back changes only the child frame's history. No parent load event fires.
   await page.evaluate(() => history.back());
   await frame.locator('[data-view=plan]').waitFor();
+  assert.ok(await frame.locator('[data-device]').first().evaluate(el => el === document.activeElement));
+  await page.evaluate(() => history.forward());
+  const card = frame.getByRole('dialog');
+  await card.getByRole('link', { name: 'Clock', exact: true }).tap();
+  await frame.locator('[data-view=overview]').waitFor();
+  await page.evaluate(() => history.back());
+  await card.waitFor();
+  await card.getByRole('button', { name: 'Close', exact: true }).tap();
+  await frame.locator('[data-view=plan]').waitFor();
   await page.reload();
   await waitFor(frame, 'connected');
   await change('revoke');

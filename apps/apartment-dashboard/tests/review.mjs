@@ -82,7 +82,8 @@ try {
   await firstRoom.tap();
   await selected.waitFor();
   check(initial === await states());
-  await page.locator('[data-back]').tap();
+  check(!await page.getByRole('link', { name: 'Back' }).count());
+  await page.goBack();
   await directory.waitFor();
   check(await firstRoom.evaluate(el => el === document.activeElement));
   await firstRoom.tap();
@@ -230,8 +231,10 @@ try {
   await home.tap();
   await firstRoom.tap();
   const sizes = [[1920, 1080], [1440, 900], [1280, 720], [768, 1024], [390, 844], [320, 660]];
-  for (let theme = 0; theme < 2; theme++) {
-    await page.locator('[data-theme-toggle]').tap();
+
+  for (const theme of ['light', 'dark']) {
+    await page.getByRole('combobox', { name: 'Appearance' }).selectOption(theme);
+    check(await page.locator('html').getAttribute('data-theme') === (theme === 'light' ? 'day' : 'night'));
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       step = `plan fit ${width}`;
@@ -251,7 +254,8 @@ try {
       await view('plan');
     }
   }
-  step = 'list-only control and back';
+
+  step = 'list-only control and direct Clock shortcut';
   await page.locator('a[href="#devices"]').first().tap();
   await view('devices');
   const missing = await page.locator('.list [data-power]').evaluateAll((nodes, keys) =>
@@ -260,7 +264,16 @@ try {
   const old = await extra.getAttribute('aria-pressed');
   await extra.press('Space');
   await changed(extra, 'aria-pressed', old);
-  await page.locator('.clock').tap();
+  await page.locator(`[data-device="${missing}"]`).tap();
+  await card.getByRole('link', { name: 'Clock', exact: true }).tap();
+  await view('overview');
+  check(!await card.isVisible() && await page.locator('#connection .scenarios').isVisible());
+  await page.goBack();
+  await card.waitFor();
+  await page.keyboard.press('Escape');
+  await view('devices');
+  check(await extra.getAttribute('aria-pressed') !== old);
+  await page.getByRole('link', { name: 'Clock', exact: true }).tap();
   await view('overview');
   check(JSON.stringify(await roomIcons()) === JSON.stringify(icons));
   check(await page.locator('.rooms .room').evaluateAll(nodes => nodes.every(node => {

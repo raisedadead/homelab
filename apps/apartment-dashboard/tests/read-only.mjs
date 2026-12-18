@@ -38,12 +38,13 @@ async function targets(page, description) {
       failures.push('horizontal overflow');
     }
 
-    for (const el of surface.querySelectorAll('button, a, summary')) {
+    for (const el of surface.querySelectorAll('button, a, summary, select')) {
       if (!el.getClientRects().length) continue;
       el.scrollIntoView({ block: 'center' });
       const b = el.getBoundingClientRect();
       const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-      if (b.width < 43.9 || b.height < 43.9 || b.left < -1 || b.right > innerWidth + 1 || !el.contains(hit)) {
+
+      if (b.width < 47.9 || b.height < 47.9 || b.left < -1 || b.right > innerWidth + 1 || !el.contains(hit)) {
         failures.push(el.className || el.tagName);
       }
     }
@@ -54,6 +55,16 @@ async function targets(page, description) {
 }
 
 const focused = locator => locator.evaluate(el => el === document.activeElement);
+const clock = scope => scope.getByRole('link', { name: 'Clock', exact: true });
+
+async function daylight(page) {
+  assert.equal(await page.locator('#stage a[href="#overview"]').count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Back' }).count(), 0);
+  await clock(page).tap();
+  await page.locator('[data-view=overview]').waitFor();
+  assert.equal(new URL(page.url()).hash, '#overview');
+  assert.ok(await focused(page.locator('.page')));
+}
 
 const proc = spawn('.venv/bin/python', ['-B', '-c', `
 from scripts.display_preview import preview
@@ -105,9 +116,9 @@ try {
   assert.equal(await real.locator('input, [data-toggle], [data-preset], [data-scene], dialog').count(), 0);
   const sizes = [[1920,1080], [1920,1007], [1440,900], [1280,720], [960,720], [768,1024], [390,844], [320,660]];
   const view = name => real.locator(`[data-view="${name}"]`).waitFor();
-  await real.locator('.clock').tap();
+  await daylight(real);
   for (const theme of ['day', 'night']) {
-    if (theme === 'night') await real.locator('[data-theme-toggle]').tap();
+    await real.getByRole('combobox', { name: 'Appearance' }).selectOption(theme === 'day' ? 'light' : 'dark');
     for (const [width, height] of sizes) {
       await real.setViewportSize({ width, height });
       const size = `${theme} ${width}×${height}`;
@@ -135,8 +146,8 @@ try {
           roster.devices.filter(d => d.room === area.id).map(d => d.id));
         await targets(real, `Atlas · ${size}`);
       }
-      await real.locator('.clock').tap();
-      await view('overview');
+
+      await daylight(real);
     }
   }
   const unmapped = roster.devices.at(-1).id;
@@ -168,6 +179,10 @@ try {
   await real.goBack();
   await view('devices');
   assert.ok(await focused(real.locator('.section-link').first()));
+  await daylight(real);
+  await real.goBack();
+  await view('devices');
+  assert.ok(await focused(clock(real)));
   const active = await real.evaluate(() => window.displayHealth());
   assert.ok(Number.isInteger(active.ageSeconds) && active.ageSeconds >= 0);
   assert.deepEqual(active, { version: 1, route: 'devices', connection: 'connected', ageSeconds: active.ageSeconds });
@@ -201,6 +216,7 @@ try {
     plan: { pins: [duplicate, { ...duplicate, id: 'c' }, { id: 'b', x: .24, y: duplicate.y }] },
   };
   const offline = await open();
+  await offline.clock.install();
   await offline.route(`${origin}/`, route => route.fulfill({
     contentType: 'text/html',
     body: '<!doctype html><title>Offline</title><link rel="stylesheet" href="/view.css"><main id="stage"></main>',
@@ -216,8 +232,20 @@ try {
   }, crowded);
   assert.equal(await offline.locator('.detail h2').textContent(), fixture.devices[0].name);
   assert.equal(await offline.locator('.detail b').count(), 0);
+  const detail = offline.getByRole('dialog');
+  assert.ok(await focused(detail.getByRole('button', { name: 'Close' })));
+  await offline.keyboard.press('Shift+Tab');
+  assert.ok(await focused(clock(detail)));
+  await offline.keyboard.press('Enter');
+  await offline.locator('[data-view=overview]').waitFor();
+  await offline.keyboard.press('Escape');
+  await offline.goBack();
+  await detail.waitFor();
+  assert.ok(await focused(clock(detail)));
+  assert.equal(await offline.locator('[data-active-room]').getAttribute('data-active-room'), 'one');
   await offline.keyboard.press('Escape');
   await offline.locator('[data-view=plan]').waitFor();
+  assert.ok(await focused(offline.locator('[data-device=a]')));
   await offline.setViewportSize({ width: 1920, height: 1007 });
   await offline.locator('[data-pin=b]').waitFor();
   assert.ok(await offline.locator('[data-pin=c]').isHidden());
@@ -253,9 +281,20 @@ try {
   assert.equal(await offline.locator('.summary').textContent(), 'No devices');
   await offline.keyboard.press('Escape');
   await offline.locator('.directory').waitFor();
-  await offline.locator('.clock').tap();
-  await offline.locator('[data-view=overview]').waitFor();
+  await daylight(offline);
   await targets(offline, 'Daylight long room names');
+  await offline.locator('.devices').tap();
+  await offline.locator('[data-device=c]').tap();
+  await daylight(offline);
+  await offline.goBack();
+  await detail.waitFor();
+  assert.ok(await offline.locator('.catalog').isVisible());
+  await offline.goForward();
+  await offline.locator('[data-view=overview]').waitFor();
+  await offline.clock.fastForward(91000);
+  await offline.goBack();
+  await offline.locator('[data-view=overview]').waitFor();
+  assert.equal(await offline.locator('.detail, .catalog, [data-device]').count(), 0);
   await offline.locator('[data-room=one]').tap();
   await offline.locator('[data-device=a]').tap();
   await offline.evaluate(() => {
