@@ -16,6 +16,25 @@ The [3D room prototype](../../apps/apartment-dashboard/README.md) runs locally w
 
 Don't put the same dashboard under OpenTofu or YAML management. Applying it would undo later UI changes. The public repository holds the layout recipe, not a copy of the household. See [secrets](../reference/secrets.md) and [naming](../reference/home-assistant.md).
 
+## If a name stops working
+
+Use [Home](http://home.mrugesh.net:8123/home-dash/now) for the existing Home Assistant dashboard. Keep hostnames in bookmarks and app settings. **Reserved IPs are recovery addresses**, not a second set of everyday URLs.
+
+1. On home Wi-Fi, confirm the Pi still has its [reserved address](../sites/arpigesh.md#network). If the address belongs to another device or you cannot confirm it, stop.
+2. If DNS is down, use `ssh -o StrictHostKeyChecking=yes mrugesh@192.168.1.200` with the previously verified Pi host key. Stop on a missing or changed key. Do not delete the old key to get past a warning.
+3. For an HTTPS service, keep its hostname so the certificate and site selection still work. After the service is deployed, set `name` to its approved hostname and run this one-off check from the Mac:
+
+   ```sh
+   curl --noproxy '*' --resolve "${name:?set the service hostname}:443:192.168.1.200" \
+     --connect-timeout 5 --max-time 10 --silent --show-error \
+     --output /dev/null --write-out 'HTTP %{http_code}\n' "https://${name}/"
+   ```
+
+   This overrides DNS for one request only. An HTTP response, including `401` or `403`, means the HTTPS server answered, not that access was granted. If only this check works, check the client's DNS and VPN path. Never use `-k`, accept a certificate warning or save the IP as the dashboard URL.
+4. Return to the normal hostname once it works. No router, system DNS or hosts-file change is needed for these checks.
+
+The frame is a client, not the dashboard server. For approved maintenance, read its current address on the frame first. Its Wi-Fi identity can change after a reboot, so an old reservation alone cannot identify it.
+
 ## Work from the Mac
 
 Use the repository root, on the home LAN. Install `uv`, `jq`, `age`, the 1Password CLI and Android platform tools. Check the SSH host key for `mrugesh@192.168.1.200` against the Pi before first use. The dashboard CLI uses the Home Assistant WebSocket API over SSH, not a token over Wi-Fi. No extra MCP server is required.
