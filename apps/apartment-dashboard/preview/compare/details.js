@@ -1,4 +1,4 @@
-import { icon, text } from './ui.js';
+import { icon, text } from '../../shared/ui.js';
 
 const disabled = blocked => blocked ? 'disabled' : '';
 const row = (symbol, label, value = '') => `<div class="line">${icon(symbol)}<span>${text(label)}</span>${text(value)}</div>`;

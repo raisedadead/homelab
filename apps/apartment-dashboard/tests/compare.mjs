@@ -29,7 +29,8 @@ try {
   await page.route('**/*', route => {
     const request = route.request();
     const target = new URL(request.url());
-    if (target.origin === url && target.pathname.startsWith('/compare') && request.method() === 'GET') return route.continue();
+    const allowed = target.pathname.startsWith('/compare') || ['/shared/ui.js', '/shared/lake.js'].includes(target.pathname);
+    if (target.origin === url && allowed && request.method() === 'GET') return route.continue();
     errors.push('Unexpected request');
     return route.abort();
   });

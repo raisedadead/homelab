@@ -1,4 +1,4 @@
-import { icon, text } from './ui.js';
+import { icon, text } from '../../shared/ui.js';
 
 // Synthetic plan. Floors, light masks and native hit areas share the 1100 × 640 drawing.
 const rooms = {

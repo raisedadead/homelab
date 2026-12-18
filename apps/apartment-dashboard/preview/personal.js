@@ -1,6 +1,6 @@
 import { Color } from '../output/preview/three.bundle.min.js';
 import { start } from './controls.js';
-import { white } from './light-color.js';
+import { white } from '../shared/light-color.js';
 import { illustratedModel } from './illustrated-model.js';
 
 const byId = id => document.getElementById(id);

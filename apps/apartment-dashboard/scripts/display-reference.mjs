@@ -40,7 +40,8 @@ async function render(browser, url, viewport, theme, frames) {
   await page.context().route('**/*', route => {
     const request = route.request();
     const target = new URL(request.url());
-    if (target.origin === url && request.method() === 'GET' && /^\/(display(?:\/|$)|compare\/)/.test(target.pathname)) {
+    const allowed = /^\/(display(?:\/|$)|compare\/|shared\/(?:ui|lake)\.js$)/.test(target.pathname);
+    if (target.origin === url && request.method() === 'GET' && allowed) {
       return route.continue();
     }
     errors.push('Blocked unexpected request');

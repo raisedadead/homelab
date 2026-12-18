@@ -13,8 +13,6 @@ const files = new Map([
   ['/compare', 'preview/compare/index.html'],
   ['/display', 'preview/compare/display.html'],
   ['/controls.js', 'preview/controls.js'],
-  ['/light-color.js', 'preview/light-color.js'],
-  ['/snapshots.js', 'preview/snapshots.js'],
   ['/miniature.js', 'preview/miniature.js'],
   ['/local/apartment.glb', 'output/apartment.glb'],
   ['/local/three.bundle.min.js', 'output/preview/three.bundle.min.js'],
@@ -25,11 +23,15 @@ for (const name of ['apartment.css', 'apartment.js', 'diorama.js', 'shell.js', '
 }
 
 for (const name of [
-  'demo.js', 'ui.js', 'lake.js', 'details.js', 'compare.js', 'tokens.css', 'compare.css', 'picker.css',
+  'demo.js', 'details.js', 'compare.js', 'tokens.css', 'compare.css', 'picker.css',
   'home.js', 'display.js', 'display.css',
   'atlas.js', 'atlas.css', 'switchboard.js', 'switchboard.css', 'daylight.js', 'daylight.css',
 ]) {
   files.set(`/compare/${name}`, `preview/compare/${name}`);
+}
+
+for (const name of ['light-color.js', 'snapshots.js', 'ui.js', 'lake.js']) {
+  files.set(`/shared/${name}`, `shared/${name}`);
 }
 
 for (const name of ['card.json', 'measurements.svg', 'Home-Assistant-3D-Floorplan.js', 'three.bundle.min.js']) {

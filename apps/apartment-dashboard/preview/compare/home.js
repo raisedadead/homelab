@@ -1,6 +1,6 @@
 import { household, applyLighting } from './demo.js';
 import { panel } from './details.js';
-import { icon } from './ui.js';
+import { icon } from '../../shared/ui.js';
 
 // Update the controls without taking keyboard focus or resetting a scrolled device list.
 function replace(root, html, preserve) {

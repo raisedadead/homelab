@@ -1,4 +1,4 @@
-import { icon, text } from './ui.js';
+import { icon, text } from '../../shared/ui.js';
 
 function listKey(id, glyph, name, items) {
   const pending = items.reduce((n, item) => n + !item.done, 0);

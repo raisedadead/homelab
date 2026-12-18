@@ -28,6 +28,31 @@ const fallback = parseRoster({ ...fixture, plan: { pins: [duplicate, duplicate, 
 assert.equal(fallback.plan, null);
 assert.equal(fallback.devices.length, 3);
 
+async function targets(page, description) {
+  const failures = await page.evaluate(() => {
+    const stage = document.querySelector('#stage');
+    const failures = [];
+    const scroll = [stage, ...stage.querySelectorAll('.strip, .panel')].map(el => [el, el.scrollTop]);
+    if (document.documentElement.scrollWidth > innerWidth + 1 || stage.scrollWidth > stage.clientWidth + 1) {
+      failures.push('horizontal overflow');
+    }
+    for (const el of stage.querySelectorAll('button, a')) {
+      if (!el.getClientRects().length) continue;
+      el.scrollIntoView({ block: 'center' });
+      const b = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      if (b.width < 43.9 || b.height < 43.9 || b.left < -1 || b.right > innerWidth + 1 || !el.contains(hit)) {
+        failures.push(el.className || el.tagName);
+      }
+    }
+    for (const [el, top] of scroll) el.scrollTop = top;
+    return failures;
+  });
+  assert.deepEqual(failures, [], description);
+}
+
+const focused = locator => locator.evaluate(el => el === document.activeElement);
+
 const proc = spawn('.venv/bin/python', ['-B', '-c', `
 from scripts.display_preview import preview
 with preview(interval=0.4) as port:
@@ -45,7 +70,7 @@ try {
   browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: 'chrome' }), args: ['--disable-webgl'] });
   const errors = [];
   async function open() {
-    const page = await browser.newPage({ hasTouch: true, reducedMotion: 'reduce' });
+    const page = await browser.newPage({ hasTouch: true, reducedMotion: 'reduce', colorScheme: 'light' });
     page.setDefaultTimeout(4000);
     page.on('pageerror', error => errors.push(error.message));
     page.on('websocket', socket => {
@@ -76,21 +101,40 @@ try {
     return el === document.activeElement && el.innerText !== before;
   }, { id: roster.devices[1].id, before });
   assert.equal(await real.locator('input, [data-toggle], [data-preset], [data-scene], dialog').count(), 0);
-  for (const [width, height] of [[1920,1080], [1920,1007], [1440,900], [1280,720], [390,844], [320,660]]) {
-    await real.setViewportSize({ width, height });
-    for (const area of roster.rooms) {
-      await real.locator(`[data-room="${area.id}"]`).first().tap();
-      for (const d of roster.devices.filter(d => d.room === area.id)) {
-        await real.locator(`[data-device="${d.id}"]`).first().waitFor();
+  const sizes = [[1920,1080], [1920,1007], [1440,900], [1280,720], [960,720], [768,1024], [390,844], [320,660]];
+  const view = name => real.locator(`[data-view="${name}"]`).waitFor();
+  await real.locator('.clock').tap();
+  for (const theme of ['day', 'night']) {
+    if (theme === 'night') await real.locator('[data-theme-toggle]').tap();
+    for (const [width, height] of sizes) {
+      await real.setViewportSize({ width, height });
+      const size = `${theme} ${width}×${height}`;
+      assert.equal(await real.locator('html').getAttribute('data-theme'), theme);
+      await targets(real, `Daylight · ${size}`);
+      await real.locator(`[data-room="${room}"]`).tap();
+      await view('plan');
+      const pin = real.locator(`[data-pin="${roster.plan.pins[0].id}"]`);
+      await pin.waitFor();
+      await pin.tap();
+      await view('device');
+      assert.equal(await real.locator('h1').textContent(), roster.devices[0].name);
+      await targets(real, `Device · ${size}`);
+      await real.locator('[data-back]').tap();
+      await view('plan');
+      assert.ok(await focused(pin), `Back to map pin · ${size}`);
+      for (const area of roster.rooms) {
+        await real.locator(`[data-room="${area.id}"]`).tap();
+        const rows = real.locator('[data-device]');
+        assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.dataset.device)),
+          roster.devices.filter(d => d.room === area.id).map(d => d.id));
+        await targets(real, `Atlas · ${size}`);
       }
-      assert.ok(await real.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 &&
-        [...document.querySelectorAll('button,a')].every(el => {
-          const b = el.getBoundingClientRect();
-          return !b.width || (b.width >= 43.9 && b.height >= 43.9 && b.left >= -1 && b.right <= innerWidth + 1);
-        })), `Navigation and hit areas at ${width}`);
+      await real.locator('.clock').tap();
+      await view('overview');
     }
   }
   const unmapped = roster.devices.at(-1).id;
+  await real.locator(`[data-room="${roster.devices.at(-1).room}"]`).tap();
   assert.equal(await real.locator(`[data-pin="${unmapped}"]`).count(), 0);
   await real.locator(`[data-device="${unmapped}"]`).first().tap();
   await real.locator('[data-view=device]').waitFor();
@@ -99,8 +143,122 @@ try {
   await real.goForward();
   await real.locator('[data-view=device]').waitFor();
   await real.keyboard.press('Escape');
-  await real.locator('[data-view=plan]').waitFor();
+  await view('plan');
+  assert.ok(await focused(real.locator(`[data-device="${unmapped}"]`)));
+  await real.getByRole('link', { name: 'All devices' }).tap();
+  await view('devices');
+  await targets(real, 'Grouped device list on a narrow screen');
+  assert.equal(await real.locator('[data-device]').count(), roster.devices.length);
+  const speaker = real.locator(`[data-device="${roster.devices.find(d => d.audio).id}"]`);
+  await speaker.focus();
+  await real.keyboard.press('Enter');
+  await view('device');
+  assert.match(await real.locator('.detail').innerText(), /Playing[\s\S]*Volume[\s\S]*35%[\s\S]*Unmuted/);
+  await real.keyboard.press('Escape');
+  await view('devices');
+  assert.ok(await focused(speaker));
+  await real.locator('.section-link').first().tap();
+  await view('plan');
+  await real.goBack();
+  await view('devices');
+  assert.ok(await focused(real.locator('.section-link').first()));
+  const active = await real.evaluate(() => window.displayHealth());
+  assert.ok(Number.isInteger(active.ageSeconds) && active.ageSeconds >= 0);
+  assert.deepEqual(active, { version: 1, route: 'devices', connection: 'connected', ageSeconds: active.ageSeconds });
+  await real.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.deepEqual(await real.evaluate(() => window.displayHealth()),
+    { version: 1, route: 'hidden', connection: 'suspended', ageSeconds: null });
+  assert.equal(await real.locator('#stage').innerText(), '');
+  assert.equal(new URL(real.url()).hash, '#overview');
+  await real.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await real.locator('#connection[data-state=connected]').waitFor();
+  await view('overview');
+  await real.goBack();
+  await view('overview');
   await real.close();
+
+  // Exercise the same renderer with an alternate offline artwork URL, crowded
+  // pins, more than a single rail of rooms and a list longer than the panel.
+  const longName = 'Window'.repeat(18);
+  const crowded = {
+    ...fixture,
+    rooms: [...fixture.rooms, ...Array.from({ length: 8 }, (_, i) => ({ id: `r${i}`, name: `${i} ${longName}` }))],
+    devices: [...fixture.devices, ...Array.from({ length: 16 }, (_, i) => ({
+      id: `d${i}`, room: 'one', name: `${longName} ${i}`, audio: false,
+    }))],
+    plan: { pins: [duplicate, { ...duplicate, id: 'c' }, { id: 'b', x: .24, y: duplicate.y }] },
+  };
+  const offline = await open();
+  await offline.route(`${origin}/`, route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><title>Offline</title><link rel="stylesheet" href="/view.css"><main id="stage"></main>',
+  }));
+  await offline.route('**/plan.svg', route => route.fulfill({ status: 404 }));
+  await offline.goto(`${origin}/#device/a`);
+  await offline.evaluate(async source => {
+    const { createView } = await import('/view.js');
+    const { parseRoster } = await import('/feed.js');
+    const art = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"><rect width="800" height="500"/></svg>';
+    window.render = createView(document.querySelector('#stage'), parseRoster(source),
+      `data:image/svg+xml,${encodeURIComponent(art)}`);
+  }, crowded);
+  assert.equal(await offline.locator('.detail h1').textContent(), fixture.devices[0].name);
+  assert.equal(await offline.locator('.detail b').count(), 0);
+  await offline.keyboard.press('Escape');
+  await offline.locator('[data-view=plan]').waitFor();
+  await offline.setViewportSize({ width: 1920, height: 1007 });
+  await offline.locator('[data-pin=b]').waitFor();
+  assert.ok(await offline.locator('[data-pin=c]').isHidden());
+  for (const [width, height] of [[1920,1007], [390,844], [320,660]]) {
+    await offline.setViewportSize({ width, height });
+    if (width < 400) await offline.locator('[data-pin=b]').waitFor({ state: 'hidden' });
+    await targets(offline, `Long labels and crowded pins · ${width}`);
+    const last = offline.locator('[data-device=d15]');
+    // A resize can move scrolling from the side panel to the page without
+    // changing focus. Calling focus() on the same link won't scroll it again.
+    await last.scrollIntoViewIfNeeded();
+    await last.focus();
+    const scroll = () => offline.evaluate(() => [document.querySelector('#stage').scrollTop, document.querySelector('.panel').scrollTop]);
+    const position = await scroll();
+    assert.ok(position.some(value => value > 0));
+    await offline.keyboard.press('Enter');
+    await offline.locator('[data-view=device]').waitFor();
+    assert.equal(await offline.locator('[role=status]').textContent(), `Gallery · ${longName} 15`);
+    await targets(offline, `Long device title · ${width}`);
+    await offline.keyboard.press('Escape');
+    await offline.locator('[data-view=plan]').waitFor();
+    assert.deepEqual(await scroll(), position);
+    assert.ok(await focused(last));
+  }
+  await offline.locator('[data-room=two]').tap();
+  await offline.locator('[data-pin=c]').waitFor();
+  assert.ok(await offline.locator('[data-pin=a]').isHidden());
+  await offline.locator('[data-room=r7]').tap();
+  assert.equal(await offline.locator('h1').textContent(), `7 ${longName}`);
+  assert.equal(await offline.locator('.summary').textContent(), 'No devices');
+  await offline.keyboard.press('Escape');
+  await offline.locator('[data-view=overview]').waitFor();
+  await targets(offline, 'Daylight long room names');
+  await offline.locator('[data-room=one]').tap();
+  await offline.locator('[data-device=a]').tap();
+  await offline.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await offline.goBack();
+  await offline.locator('[data-view=overview]').waitFor();
+  assert.equal(await offline.locator('.detail, .atlas, [data-device], [data-pin]').count(), 0);
+  await offline.evaluate(() => window.render.destroy());
+  assert.equal(await offline.locator('#stage').innerText(), '');
+  await offline.close();
 
   // Use a controlled upstream to check failures without waiting for a real timeout.
   const page = await open();
@@ -132,6 +290,9 @@ try {
   socket.send(JSON.stringify([light]));await status('connected');
   await page.locator('[data-room=one]').first().tap();
   const lamp = page.locator('[data-device=a]').first();
+  assert.ok(await page.locator('.map').isHidden());
+  await targets(page, 'List-only access with broken artwork');
+  await lamp.focus();
   assert.match(await lamp.innerText(), /<b>Reading lamp<\/b>/);
   const reading = text => page.waitForFunction(text => document.querySelector('[data-device=a]')?.innerText.toLowerCase().includes(text), text);
   await reading('61%');
@@ -145,6 +306,8 @@ try {
   await page.clock.fastForward(1100);socket = await waitForSocket(2);
   await status('stale');await reading('61%');
   socket.send(JSON.stringify([{ ...light, brightness: 18 }]));await status('connected');await reading('18%');
+  assert.ok(await focused(lamp));
+  assert.equal(await page.locator('[data-room][aria-current]').getAttribute('data-room'), 'one');
   socket.send('{');await status('stale');await reading('18%');
   await page.clock.fastForward(1100);socket = await waitForSocket(3);
   socket.send(JSON.stringify([light]));await status('connected');
@@ -154,12 +317,13 @@ try {
   await page.clock.fastForward(1100);socket = await waitForSocket(4);
   await socket.close({ code: 4403 });await status('denied');
   assert.equal(await page.locator('#stage').innerText(), '');
+  await page.getByRole('link', { name: 'Pair again' }).tap({ trial: true });
   await page.clock.fastForward(90000);assert.equal(sockets.length, 4);
   config = { ...fixture, version: 2 };
   await page.reload();await status('invalid');
   assert.equal(sockets.length, 4);
   assert.deepEqual(errors, []);
-  console.log('PASS: fictional HA → browser, six viewports, read-only, stable focus and history, offline, stale, recovery, idle privacy, revocation');
+  console.log('PASS: fictional HA → browser, both themes, eight viewports, room and device journeys, pin fallback, focus, privacy, stale recovery, revocation');
 } finally {
   proc.stdin.end('\n');
   await browser?.close();

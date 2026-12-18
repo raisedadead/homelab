@@ -5,32 +5,17 @@ import logging
 import threading
 from contextlib import contextmanager
 from itertools import cycle
-from pathlib import Path
 
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
+from scripts.display_assets import ROOT, asset
 from scripts.ha_feed import snapshots
 
 # Never propagate raw handshake errors (which can include arbitrary request text).
 _logger = logging.getLogger(__name__)
 _logger.propagate = False
 _logger.addHandler(logging.NullHandler())
-
-ROOT = Path(__file__).resolve().parents[1]
-FILES = {
-    '/': 'display/index.html',
-    '/view.css': 'display/view.css',
-    '/view.js': 'display/view.js',
-    '/client.js': 'display/client.js',
-    '/feed.js': 'display/feed.js',
-    '/preview/snapshots.js': 'preview/snapshots.js',
-    '/preview/light-color.js': 'preview/light-color.js',
-    '/preview/compare/ui.js': 'preview/compare/ui.js',
-    '/preview/compare/lake.js': 'preview/compare/lake.js',
-    '/plan.svg': 'tests/fixtures/display.svg',
-}
-TYPES = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml'}
 
 
 class FictionalHA:
@@ -83,7 +68,7 @@ class FictionalHA:
         return json.dumps({'type': 'event', 'id': self.subscription, 'event': next(self.changes)})
 
 
-def _fixture():
+def fixture():
     stream = snapshots(FictionalHA(), None)
     roster, initial = next(stream)
     frames = [json.dumps(initial)]
@@ -101,7 +86,7 @@ def _fixture():
 
 @contextmanager
 def preview(port=0, *, interval: float = 4):
-    roster, frames = _fixture()
+    roster, frames = fixture()
     stopping = threading.Event()
 
     def stream(ws):
@@ -133,11 +118,10 @@ def preview(port=0, *, interval: float = 4):
             return ws.respond(403, 'Forbidden')
         if request.path == '/roster.json':
             content, mime = roster, 'application/json'
-        elif request.path in FILES:
-            path = ROOT / FILES[request.path]
-            if path.resolve() != path or not path.is_file():
-                return ws.respond(404, 'Not found')
-            content, mime = path.read_text(), TYPES[path.suffix]
+        elif request.path == '/plan.svg':
+            content, mime = (ROOT / 'tests/fixtures/display.svg').read_text(), 'image/svg+xml'
+        elif item := asset(request.path):
+            content, mime = item
             if request.path == '/':
                 content = content.replace('<html lang="en"', '<html lang="en" data-preview', 1)
         else:

@@ -1,6 +1,6 @@
 import { diorama } from './diorama.js';
 import { start } from './controls.js';
-import { white, hex } from './light-color.js';
+import { white, hex } from '../shared/light-color.js';
 
 const roomNames = { living: 'Living room', bedroom: 'Bedroom', kitchen: 'Kitchen', office: 'Office' };
 

@@ -1,5 +1,5 @@
-import { white } from './light-color.js';
-import { snapshots } from './snapshots.js';
+import { white } from '../shared/light-color.js';
+import { snapshots } from '../shared/snapshots.js';
 
 const byId = id => document.getElementById(id);
 

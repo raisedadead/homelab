@@ -1,6 +1,6 @@
-import { icon, text } from './ui.js';
+import { icon, text } from '../../shared/ui.js';
 
-import { lake } from './lake.js';
+import { lake } from '../../shared/lake.js';
 
 function roomButton(room, devices, offline, display) {
   let lights = 0;

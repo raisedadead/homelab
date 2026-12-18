@@ -36,7 +36,7 @@ const maxBackoff = 30_000;
 
 // Read-only by construction. The gateway authenticates the session on the HTTP
 // request and upgrade. Never send credentials, client messages or a HA URL.
-export function subscribe({ roster, replace, lost, denied, invalid }) {
+export function subscribe({ roster, replace, lost, denied, invalid, suspend }) {
   const url = new URL('/v1', location.origin);
   if (url.protocol === 'https:') url.protocol = 'wss:';
   else if (url.protocol === 'http:' && url.hostname === '127.0.0.1') url.protocol = 'ws:';
@@ -135,7 +135,8 @@ export function subscribe({ roster, replace, lost, denied, invalid }) {
   function pause() {
     if (stopped) return;
     close();
-    lost();
+    manifest = undefined;
+    suspend();
   }
   window.addEventListener('pagehide', pause);
   window.addEventListener('pageshow', connect);

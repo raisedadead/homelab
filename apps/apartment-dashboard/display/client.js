@@ -1,4 +1,4 @@
-import { snapshots } from '../preview/snapshots.js';
+import { snapshots } from '../shared/snapshots.js';
 import { subscribe } from './feed.js';
 import { createView } from './view.js';
 
@@ -8,6 +8,19 @@ const prefix = document.documentElement.hasAttribute('data-preview') ? 'Preview 
 let model;
 let render;
 let received = false;
+let lastSnapshot;
+
+// Local diagnostics only. Never return roster keys, URLs, labels or readings.
+window.displayHealth = () => {
+  const visible = !document.hidden;
+  const page = visible && root.checkVisibility?.() !== false && root.dataset.view;
+  return {
+    version: 1,
+    route: !visible ? 'hidden' : ['overview', 'plan', 'device', 'devices'].includes(page) ? page : 'none',
+    connection: indicator.dataset.state,
+    ageSeconds: lastSnapshot === undefined ? null : Math.floor((performance.now() - lastSnapshot) / 1000),
+  };
+};
 
 function report(state, label) {
   if (indicator.dataset.state === state) return;
@@ -19,6 +32,7 @@ function clear() {
   render?.destroy();
   model = render = undefined;
   received = false;
+  lastSnapshot = undefined;
 }
 
 report('connecting', 'Connecting…');
@@ -35,7 +49,12 @@ subscribe({
     });
   },
   replace(records) {
+    lastSnapshot = performance.now();
     model.replace(records);
+  },
+  suspend() {
+    clear();
+    report('suspended', 'Connecting…');
   },
   lost() {
     model?.disconnect();
@@ -45,6 +64,10 @@ subscribe({
   denied() {
     clear();
     report('denied', 'Access denied');
+    const signIn = document.createElement('a');
+    signIn.href = '/';
+    signIn.textContent = 'Pair again';
+    indicator.append(' · ', signIn);
   },
   invalid() {
     clear();
