@@ -22,11 +22,17 @@ def issue(lab):
             .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1)))
     root = (base.subject_name(ca).serial_number(1).public_key(signer.public_key())
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(signer.public_key()), critical=False)
+            .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
+                                         key_encipherment=False, data_encipherment=False, key_agreement=False,
+                                         key_cert_sign=True, crl_sign=True, encipher_only=False,
+                                         decipher_only=False), critical=True)
             .sign(signer, hashes.SHA256()))
     pem = serialization.Encoding.PEM
     (lab / 'ca.crt').write_bytes(root.public_bytes(pem))
     zone = '*.lan.example.test'
     leaf = (base.subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, zone)]))
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()), critical=False)
             .add_extension(x509.SubjectAlternativeName([x509.DNSName(zone)]), critical=False)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False))
     certs = lab / 'certs'

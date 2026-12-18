@@ -1,5 +1,6 @@
-"""Run with -m tests.gateway_container. Cached test interpreter, no HA, IP network or published ports."""
+"""Rehearse the pinned gateway image offline, without HA or published ports."""
 
+import argparse
 import json
 import secrets
 import subprocess
@@ -7,13 +8,8 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
-from scripts.display_assets import ROOT
-from scripts.display_image import build, local_docker
-from scripts.display_release import publish
+from scripts.display_image import BASE, build_release, local_docker
 from tests.gateway_lab import package_for
-
-# Test only. The production builder requires Python 3.13 Alpine and a locked wheel.
-BASE = 'homeassistant/home-assistant@sha256:03c0f60f78b6957be16883a996aca11ba3b8bb9cdde4110e6f926a85cdcb2c6d'
 
 # The guest process owns only the test inputs and the viewer database. Run the
 # real CLI independently; after a forced stop the next image inherits the DB.
@@ -66,6 +62,9 @@ finally:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('wheel', type=Path)
+    args = parser.parse_args()
     docker = local_docker()
     with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
         root = Path(temp).resolve()
@@ -81,33 +80,27 @@ def main():
         # A macOS bind mount can map files to the container user. Use a separate
         # root-owned volume to model the host's read-only timesyncd marker.
         clock = f'{volume()}:/run/systemd/timesync'
+        subprocess.run([*run, '-v', clock, '--cap-add=CHOWN', BASE, '-c',
+                        ('import os, pathlib; pathlib.Path("/run/systemd/timesync/synchronized").touch(); '
+                         'os.chmod("/state", 0o700); os.chown("/state", 10001, 10001)')], check=True)
+        run.extend(['-v', f'{clock}:ro', '-i'])
+        for directory in ('/run/lan', '/private'):
+            run.extend(['--tmpfs', f'{directory}:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=0700'])
         releases = []
-        try:
-            subprocess.run([*run, '-v', clock, '--cap-add=CHOWN', BASE, '-c',
-                            ('import os, pathlib; pathlib.Path("/run/systemd/timesync/synchronized").touch(); '
-                             'os.chmod("/state", 0o700); os.chown("/state", 10001, 10001)')], check=True)
-            run.extend(['-v', f'{clock}:ro', '-i'])
-            for directory in ('/run/lan', '/private'):
-                run.extend(['--tmpfs', f'{directory}:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=0700'])
-            nonce = secrets.randbelow(999999)
-            for i in (1, 2):
-                context = root / f'build{i}'
-                context.mkdir(mode=0o700)
-                version = f'0.{nonce}.{i}'
-                publish(ROOT, context / 'app', version=version)
-                image = build(BASE, context)
-                fixture = root / f'fixture{i}'
-                fixture.mkdir(mode=0o700)
-                package = package_for(fixture, f'fictional{i}')
-                releases.append((image, version, {p.name: p.read_text() for p in package.iterdir()}))
-            pending = None
-            for image, version, files in [*releases, releases[0]]:
-                pending = subprocess.check_output([*run, image, '-EsB', '-c', GUEST], text=True,
-                                                  input=json.dumps([version, files, pending]), timeout=15).strip()
-            print('Gateway image update and rollback passed')
-        finally:
-            for image, _, _ in releases:
-                subprocess.run([*docker, 'image', 'rm', image], check=True, stdout=subprocess.DEVNULL)
+        nonce = secrets.randbelow(999999)
+        for i in (1, 2):
+            version = f'0.{nonce}.{i}'
+            image = build_release(version, BASE, args.wheel)['image']
+            cleanup.callback(subprocess.run, [*docker, 'image', 'rm', image], check=True, stdout=subprocess.DEVNULL)
+            fixture = root / f'fixture{i}'
+            fixture.mkdir(mode=0o700)
+            package = package_for(fixture, f'fictional{i}')
+            releases.append((image, version, {p.name: p.read_text() for p in package.iterdir()}))
+        pending = None
+        for image, version, files in [*releases, releases[0]]:
+            pending = subprocess.check_output([*run, image, '-EsB', '-c', GUEST], text=True,
+                                              input=json.dumps([version, files, pending]), timeout=15).strip()
+        print('Gateway image update and rollback passed')
 
 
 if __name__ == '__main__':

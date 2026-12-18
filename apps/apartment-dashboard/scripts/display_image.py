@@ -13,6 +13,7 @@ from zipfile import ZipFile
 from scripts.display_assets import ROOT
 from scripts.display_release import publish
 
+BASE = 'python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e'
 # uv.lock: websockets-15.0.1-py3-none-any.whl. No pip, index or build-time network.
 WHEEL = 'f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f'
 
@@ -40,22 +41,29 @@ def build(base: str, context: Path) -> str:
         return result.read_text().strip()
 
 
+def build_release(version: str, base: str, wheel: Path) -> dict:
+    if not re.fullmatch(r'python:3\.13-alpine@sha256:[a-f0-9]{64}', base):
+        raise ValueError('Expected an approved Python image digest')
+    with tempfile.TemporaryDirectory() as work, wheel.open('rb') as source:
+        if sha256(source.read()).hexdigest() != WHEEL:
+            raise ValueError('Expected the locked websockets 15.0.1 pure Python wheel')
+        context = Path(work).resolve()
+        release = publish(ROOT, context / 'app', version=version)
+        with ZipFile(source) as archive:
+            archive.extractall(context / 'app')
+        return {**release, 'image': build(base, context)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version')
     parser.add_argument('base', help='python:3.13-alpine@sha256:<approved digest>')
     parser.add_argument('wheel', type=Path)
     args = parser.parse_args()
-    if not re.fullmatch(r'python:3\.13-alpine@sha256:[a-f0-9]{64}', args.base):
-        parser.error('Expected an approved Python image digest')
-    with tempfile.TemporaryDirectory() as work, args.wheel.open('rb') as wheel:
-        if sha256(wheel.read()).hexdigest() != WHEEL:
-            parser.error('Expected the locked websockets 15.0.1 pure Python wheel')
-        context = Path(work).resolve()
-        release = publish(ROOT, context / 'app', version=args.version)
-        with ZipFile(wheel) as archive:
-            archive.extractall(context / 'app')
-        print(json.dumps({**release, 'image': build(args.base, context)}))
+    try:
+        print(json.dumps(build_release(args.version, args.base, args.wheel)))
+    except ValueError as error:
+        parser.error(str(error))
 
 
 if __name__ == '__main__':
