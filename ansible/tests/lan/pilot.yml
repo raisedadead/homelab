@@ -22,6 +22,7 @@ services:
     networks:
       lan:
         ipv4_address: 172.29.74.2
+        ipv6_address: fd00:29:74::2
   edge:
     <<: *sandbox
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
@@ -65,7 +66,11 @@ volumes:
 networks:
   lan:
     internal: true
+    enable_ipv6: true
     driver_opts:
       com.docker.network.bridge.gateway_mode_ipv4: isolated
+      com.docker.network.bridge.gateway_mode_ipv6: isolated
     ipam:
-      config: [{subnet: 172.29.74.0/24}]
+      config:
+        - subnet: 172.29.74.0/24
+        - subnet: fd00:29:74::/64

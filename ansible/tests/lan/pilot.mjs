@@ -8,6 +8,7 @@ import { get } from 'node:https';
 import { connect } from 'node:net';
 
 const edge = '172.29.74.2';
+const edge6 = 'fd00:29:74::2';
 const trial = 'trial.lan.example.test';
 const sibling = 'display.lan.example.test';
 const client = process.argv[2];
@@ -36,9 +37,9 @@ async function refused(name) {
 }
 
 async function request(name, status, headers = {}) {
-  const options = { ca: readFileSync('/ca.crt'), agent: false, family: 4, headers };
-  // Only negative probes simulate a client that knows the IP despite DNS
-  // denial. The URL always controls SNI, certificate verification and Host.
+  // Keep SNI and verification tied to the URL even when overriding Host.
+  const options = { ca: readFileSync('/ca.crt'), servername: name, agent: false, family: 4, headers };
+  // Only negative probes simulate a client that knows the IP despite DNS denial.
   if (status !== 200) options.lookup = (_, __, done) => done(null, edge, 4);
   const [response] = await once(get(`https://${name}/`, options), 'response');
   assert.equal(response.socket.localAddress, client);
@@ -56,7 +57,10 @@ async function probe() {
     await request(trial, 200);
     assert.deepEqual(await resolve4(trial), [edge]);
     await assert.rejects(resolve4(sibling), { code: 'ENOTFOUND' });
-    await request(sibling, 403);
+    await request(trial, 421, { Host: sibling });
+    await assert.rejects(request(sibling), {
+      code: /^(ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR|ERR_TLS_CERT_ALTNAME_INVALID)$/,
+    });
   } else {
     await refused(trial);
     await request(trial, 403);
@@ -64,11 +68,13 @@ async function probe() {
   }
   // Outside both the local zone and Unbound's built-in negative .test zone.
   await refused('outside.example.org');
-  for (const port of [80, 8080, 2019]) {
-    await assert.rejects(new Promise((resolve, reject) => {
-      const socket = connect(port, edge, () => { socket.destroy(); resolve(); });
-      socket.on('error', reject);
-    }), { code: 'ECONNREFUSED' }, `${edge}:${port}`);
+  for (const [host, port] of [[edge, 80], [edge, 8080], [edge, 2019], [edge6, 53], [edge6, 443]]) {
+    const socket = connect(port, host);
+    try {
+      await assert.rejects(once(socket, 'connect'), { code: 'ECONNREFUSED' }, `${host}:${port}`);
+    } finally {
+      socket.destroy();
+    }
   }
 }
 

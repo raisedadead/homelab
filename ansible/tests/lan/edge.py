@@ -14,13 +14,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 
-def issue(lab):
+def issue(lab, name='*.lan.example.test'):
     now = datetime.now(UTC)
     ca = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Disposable edge test CA')])
     signer = ec.generate_private_key(ec.SECP256R1())
-    base = (x509.CertificateBuilder().issuer_name(ca)
-            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(hours=1)))
+    base = x509.CertificateBuilder().issuer_name(ca).not_valid_before(now - timedelta(minutes=1))
     root = (base.subject_name(ca).serial_number(1).public_key(signer.public_key())
+            .not_valid_after(now + timedelta(hours=3))
             .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(signer.public_key()), critical=False)
             .add_extension(x509.KeyUsage(digital_signature=False, content_commitment=False,
@@ -30,26 +30,28 @@ def issue(lab):
             .sign(signer, hashes.SHA256()))
     pem = serialization.Encoding.PEM
     (lab / 'ca.crt').write_bytes(root.public_bytes(pem))
-    zone = '*.lan.example.test'
-    leaf = (base.subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, zone)]))
+    leaf = (base.subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)]))
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()), critical=False)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(zone)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), critical=False)
             .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False))
     certs = lab / 'certs'
     certs.mkdir()
-    for version in ('first', 'renewed', 'broken'):
-        (certs / version).mkdir()
-    for serial, version in [(2, 'first'), (3, 'renewed')]:
+    for serial, version, hours in [(2, 'first', 1), (3, 'renewed', 2)]:
+        authorize(name)
         key = ec.generate_private_key(ec.SECP256R1())
-        authorize()
-        cert = leaf.serial_number(serial).public_key(key.public_key()).sign(signer, hashes.SHA256())
-        (certs / version / 'tls.crt').write_bytes(cert.public_bytes(pem))
-        (certs / version / 'tls.key').write_bytes(key.private_bytes(
+        cert = (leaf.serial_number(serial).public_key(key.public_key())
+                .not_valid_after(now + timedelta(hours=hours)).sign(signer, hashes.SHA256()))
+        directory = certs / version
+        directory.mkdir()
+        (directory / 'tls.crt').write_bytes(cert.public_bytes(pem))
+        (directory / 'tls.key').write_bytes(key.private_bytes(
             pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
     # Only Caddy sees this read-only subtree of the private (0700) host directory.
-    for name, version in [('tls.crt', 'renewed'), ('tls.key', 'first')]:
-        (certs / 'broken' / name).symlink_to(f'../{version}/{name}')
-        (certs / name).symlink_to(f'active/{name}')
+    (certs / 'broken').mkdir()
+    for filename, version in [('tls.crt', 'renewed'), ('tls.key', 'first')]:
+        (certs / 'broken' / filename).symlink_to(f'../{version}/{filename}')
+        (certs / filename).symlink_to(f'active/{filename}')
     (certs / 'active').symlink_to('first')
 
 
