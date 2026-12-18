@@ -25,3 +25,4 @@
 - [Tailscale](reference/tailscale.md) - Policy, DNS, serve config
 - [Cloudflare](reference/cloudflare.md) - DNS, OpenTofu
 - [Home Assistant](reference/home-assistant.md) - Naming rules, hass-cli
+- [Dashboard artwork](reference/dashboard-artwork.md) - Illustration style, movable objects and light placement

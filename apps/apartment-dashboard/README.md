@@ -58,6 +58,8 @@ Use **More** (•••) for appearance. Tap the color circle next to brightness
 
 ## Edit and verify
 
+Use the [dashboard artwork guide](../../docs/reference/dashboard-artwork.md) when generating or changing an illustration. Keep editable furniture, light positions and lighting effects separate from the room drawing.
+
 | Change | Source | Check |
 | --- | --- | --- |
 | Room, openings, furniture and anchors | `config/floorplan.json`, `config/materials.json` | `make model` |
