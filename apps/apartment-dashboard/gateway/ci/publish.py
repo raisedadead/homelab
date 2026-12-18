@@ -1,9 +1,10 @@
-"""Publish a scanned gateway on the protected Actions runner, never from a workstation."""
+"""Publish one locally scanned ARM64 gateway to an existing standalone private package."""
 
 import base64
 import json
-import os
 import re
+import secrets
+import shutil
 import subprocess
 import tempfile
 from hashlib import sha256
@@ -14,6 +15,8 @@ from urllib.parse import urlencode
 PACKAGE = 'apartment-gateway'
 MANIFESTS = ('application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json')
 DIGEST = r'sha256:[0-9a-f]{64}'
+ACCOUNT = r'(?=.{1,39}$)[a-z0-9](?:-?[a-z0-9])*'
+TOKEN = r'[A-Za-z0-9._~+/-]+=*'
 
 
 def require(condition, message):
@@ -40,37 +43,44 @@ def success(status, data):
     return data
 
 
-def package_id(package, repo):
-    linked = package.get('repository') or {}
-    require(package['visibility'] == 'private' and package['package_type'] == 'container'
-            and package['name'] == PACKAGE and package['owner']['id'] == repo['owner']['id']
-            and linked.get('id') == repo['id'] and linked.get('private') is True,
-            'Require the existing private package linked to this private mirror')
+def package_id(package, account):
+    owner = package.get('owner')
+    require(isinstance(owner, dict) and owner.get('type') == account.get('type') == 'User'
+            and owner.get('login') == account.get('login')
+            and type(owner.get('id')) is int and type(account.get('id')) is int
+            and owner['id'] == account['id'] > 0
+            and package.get('visibility') == 'private' and package.get('package_type') == 'container'
+            and package.get('name') == PACKAGE and type(package.get('id')) is int and package['id'] > 0
+            and 'repository' in package and package['repository'] is None,
+            'Require the existing private personal package with no linked repository')
     return package['id']
 
 
-def check_mirror(repository, source, token):
+def check_package(owner: str, token: str, *, publisher: bool = False) -> tuple[int, int]:
+    require(re.fullmatch(ACCOUNT, owner) and re.fullmatch(TOKEN, token), 'Invalid registry account or credential')
+
     def api(path):
         return json.loads(success(*get('api.github.com', path, f'Bearer {token}', 'application/vnd.github+json')))
 
-    repo = api(f'/repos/{repository}')
-    branch = api(f'/repos/{repository}/branches/main')
-    require(repo['full_name'] == repository and repo['visibility'] == 'private' and repo['fork'] is False
-            and repo['default_branch'] == 'main' and branch['protected'] is True and branch['commit']['sha'] == source,
-            'Expected the approved head of the protected private mirror')
-    scope = {'User': 'users', 'Organization': 'orgs'}[repo['owner']['type']]
-    package = api(f"/{scope}/{repo['owner']['login']}/packages/container/{PACKAGE}")
-    return package_id(package, repo)
+    account = api('/user' if publisher else f'/users/{owner}')
+    require(account.get('type') == 'User' and account.get('login', '').lower() == owner,
+            'Expected the selected personal account')
+    package = api(f'/users/{owner}/packages/container/{PACKAGE}')
+    identity = package_id(package, account)
+    return account['id'], identity
 
 
 def denied(status, data):
     # A proxy error, 404 or arbitrary 403 is not registry proof.
-    return status in (401, 403) and any(
-        error['code'] in ('DENIED', 'UNAUTHORIZED') for error in json.loads(data)['errors']
+    if status not in (401, 403):
+        return False
+    errors = json.loads(data).get('errors')
+    return isinstance(errors, list) and bool(errors) and all(
+        error.get('code') in ('DENIED', 'UNAUTHORIZED') for error in errors
     )
 
 
-def check_access(name, basic, digest=None):
+def check_access(name: str, basic: str, digest: str | None = None) -> tuple[bytes, str]:
     # Public GHCR packages also challenge bare requests. Exercise the anonymous
     # pull-token exchange for the very same resource that authenticated access read.
     scope = '/token?' + urlencode({'service': 'ghcr.io', 'scope': f'repository:{name}:pull'})
@@ -79,77 +89,91 @@ def check_access(name, basic, digest=None):
 
     def read_resource(status, body):
         token = json.loads(success(status, body))['token']
-        require(isinstance(token, str) and token, 'Missing registry token')
-        return get('ghcr.io', target, f'Bearer {token}', accept)
+        require(isinstance(token, str) and re.fullmatch(TOKEN, token), 'Missing or invalid registry token')
+        return get('ghcr.io', target, f'Bearer {token}', accept), token
 
-    content = success(*read_resource(*get('ghcr.io', scope, basic)))
+    response, token = read_resource(*get('ghcr.io', scope, basic))
+    content = success(*response)
     if not digest:
         listing = json.loads(content)
-        require(listing['name'] == name and listing['tags'], 'Require a tagged private bootstrap image')
+        tags = listing.get('tags')
+        require(listing.get('name') == name and isinstance(tags, list) and tags
+                and all(isinstance(tag, str) and tag for tag in tags), 'Require a tagged private bootstrap image')
     anonymous = get('ghcr.io', scope)
     if anonymous[0] == 200:
-        anonymous = read_resource(*anonymous)
+        anonymous, _ = read_resource(*anonymous)
     require(denied(*anonymous), 'Anonymous GHCR pull denial not established')
-    return content
+    return content, token
 
 
 def verify_manifest(content, digest, config):
     require('sha256:' + sha256(content).hexdigest() == digest, 'Pushed manifest digest mismatch')
     manifest = json.loads(content)
-    require(manifest['schemaVersion'] == 2 and manifest['mediaType'] in MANIFESTS
-            and manifest['config']['digest'] == config and manifest['layers'],
+    require(manifest['schemaVersion'] == 2 and manifest['mediaType'] in MANIFESTS and 'manifests' not in manifest
+            and manifest['config']['digest'] == config and isinstance(manifest['layers'], list) and manifest['layers'],
             'Expected a single manifest for the scanned image config')
 
 
-def push(image, tag, auth):
-    # Use an isolated config instead of a login that could persist via a credential helper.
+def push(docker: list[str], image: str, tag: str, auth: str) -> str:
+    executable = shutil.which(docker[0])
+    if not executable:
+        raise ValueError('Docker CLI unavailable')
     with tempfile.TemporaryDirectory() as work:
-        (Path(work) / 'config.json').write_text(json.dumps({'auths': {'ghcr.io': {'auth': auth}}}))
-        docker = ['docker', '--config', work]
-        subprocess.run([*docker, 'tag', image, tag], check=True)
-        output = subprocess.check_output([*docker, 'push', '--platform=linux/arm64', tag], text=True,
-                                         stderr=subprocess.STDOUT)
-    digest, = re.findall(rf'\bdigest: ({DIGEST})\b', output)
+        def run(*args, data=None):
+            # No default Docker context, environmental credentials or external helpers.
+            result = subprocess.run([executable, *docker[1:], '--config', work, 'image', *args],
+                                    env={'HOME': work, 'PATH': work}, input=data, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, check=True)
+            return result.stdout.strip()
+
+        require(not run('ls', '--quiet', tag), 'Refusing to replace a local tag')
+        inspect = ('inspect', '--format', '{{.Id}}')
+        local_id = run(*inspect, image)
+        require(re.fullmatch(DIGEST, local_id), 'Expected an immutable Docker image')
+        run('tag', image, tag)
+        try:
+            # Docker reads config.json from the push process's stdin pipe. No
+            # credential bytes in a file, argv, environment or login/keychain.
+            path = Path(work) / 'config.json'
+            path.symlink_to('/dev/fd/0')
+            try:
+                output = run('push', '--platform=linux/arm64', tag,
+                             data=json.dumps({'auths': {'ghcr.io': {'auth': auth}}}))
+            finally:
+                path.unlink()
+        finally:
+            require(run(*inspect, tag) == local_id, 'Local tag changed during publication; not removing it')
+            run('rm', '--no-prune', tag)
+    digest, = re.findall(rf'\bdigest: ({DIGEST})(?=\s|$)', output)
     return digest
 
 
-def main():
-    token = os.environ.pop('GITHUB_TOKEN')
-    repo = os.environ['GITHUB_REPOSITORY']
-    source = os.environ['GITHUB_SHA']
-    run = os.environ['GITHUB_RUN_ID']
-    require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch'
-            and os.environ['GITHUB_REF'] == 'refs/heads/main' and os.environ['GITHUB_REF_PROTECTED'] == 'true'
-            and os.environ['GITHUB_RUN_ATTEMPT'] == '1' and repo == os.environ['GATEWAY_PUBLISHER']
-            and re.fullmatch('[a-f0-9]{40}', source) and source == os.environ['GATEWAY_APPROVED_SHA'],
-            'Expected an approved private Actions dispatch')
-    work = Path(os.environ['RUNNER_TEMP'])
-    candidate = json.loads((work / 'candidate.json').read_bytes())
-    image, config, version = candidate['image'], candidate['config'], candidate['version']
-    require(re.fullmatch(DIGEST, image) and re.fullmatch(DIGEST, config)
-            and re.fullmatch(r'[0-9]{1,6}(\.[0-9]{1,6}){2}', version),
-            'Invalid candidate ID or version')
-    evidence = work / 'gateway-evidence'
-    sbom = (evidence / 'sbom.spdx.json').read_bytes()
-    document = json.loads(sbom)
-    require(document['spdxVersion'].startswith('SPDX-2.') and any(
-        p['name'] == 'websockets' and p.get('versionInfo') == '15.0.1' for p in document['packages']
-    ), 'Missing gateway runtime in the SPDX inventory')
+def publish(owner: str, source: str, image: str, config: str, docker: list[str]) -> str:
+    require(re.fullmatch(ACCOUNT, owner) and re.fullmatch('[0-9a-f]{40}', source)
+            and re.fullmatch(DIGEST, image) and re.fullmatch(DIGEST, config),
+            'Expected a personal account, full commit and immutable candidate IDs')
+    require(docker[:2] == ['docker', '--host'] and len(docker) == 3 and docker[2].startswith('unix:///'),
+            'Expected a local Docker Unix socket')
 
-    name = f"{repo.split('/')[0].lower()}/{PACKAGE}"
-    auth = base64.b64encode(f"{os.environ['GITHUB_ACTOR']}:{token}".encode()).decode()
-    package = check_mirror(repo, source, token)
-    check_access(name, f'Basic {auth}')
-    digest = push(image, f'ghcr.io/{name}:sha-{source}-{run}', auth)
-    require(check_mirror(repo, source, token) == package, 'Package changed during publication')
-    verify_manifest(check_access(name, f'Basic {auth}', digest), digest, config)
+    def read(field):
+        return subprocess.check_output(
+            ['op', 'read', '--no-newline', f'op://1P-CLI-AND-API/Homelab-Gateway-Release/{field}'],
+            text=True, stderr=subprocess.DEVNULL)
 
-    release = {'image': f'ghcr.io/{name}@{digest}', 'source': source, 'version': version,
-               'sbom_sha256': sha256(sbom).hexdigest()}
-    with (evidence / 'release.json').open('x') as stream:
-        json.dump(release, stream, sort_keys=True)
-    print(f'Published Linux ARM64 manifest: {digest}')
-
-
-if __name__ == '__main__':
-    main()
+    publisher = read('publisher')
+    require(publisher.lower() == owner, 'Publisher must match the selected package owner')
+    token = read('publish-credential')
+    package = check_package(owner, token, publisher=True)
+    auth = base64.b64encode(f'{publisher}:{token}'.encode()).decode()
+    name = f'{owner}/{PACKAGE}'
+    _, pull = check_access(name, f'Basic {auth}')
+    # A tag list can be paginated. Check the exact random tag independently.
+    tag = f'sha-{source}-{secrets.token_hex(16)}'
+    status, body = get('ghcr.io', f'/v2/{name}/manifests/{tag}', f'Bearer {pull}', ', '.join(MANIFESTS))
+    require(status == 404 and [e['code'] for e in json.loads(body)['errors']] == ['MANIFEST_UNKNOWN'],
+            'Could not establish that the release tag is unused')
+    digest = push(docker, image, f'ghcr.io/{name}:{tag}', auth)
+    require(check_package(owner, token, publisher=True) == package, 'Package changed during publication')
+    content, _ = check_access(name, f'Basic {auth}', digest)
+    verify_manifest(content, digest, config)
+    return f'ghcr.io/{name}@{digest}'

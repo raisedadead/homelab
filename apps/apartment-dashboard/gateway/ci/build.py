@@ -67,6 +67,7 @@ def main():
     parser.add_argument('version')
     parser.add_argument('wheel', type=Path)
     parser.add_argument('--archive', type=Path, help='Keep a new local scan archive')
+    parser.add_argument('--result', type=Path, help='Write candidate JSON to a new file instead of stdout')
     args = parser.parse_args()
     docker = local_docker()
     release = build_release(args.version, BASE, args.wheel)
@@ -79,7 +80,11 @@ def main():
             subprocess.run([*docker, 'image', 'save', '--platform=linux/arm64', image], stdout=stream, check=True)
         release['config'] = config_digest(path)
     smoke(docker, image, args.version)
-    print(json.dumps(release))
+    if args.result is None:
+        print(json.dumps(release))
+    else:
+        with args.result.open('x') as stream:
+            json.dump(release, stream)
 
 
 if __name__ == '__main__':

@@ -1,146 +1,151 @@
+"""Exercise the controller with disposable signing keys and an offline registry."""
+
+import base64
 import hashlib
-import io
 import json
+import os
 import subprocess
+import sys
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
-from zipfile import ZipFile
 
 from roles.apps.display_gateway import verify
 
 SHA = 'a' * 40
-PUBLISHER = 'test-owner/private-mirror'
-DIGEST = hashlib.sha256(b'manifest').hexdigest()
-IMAGE = 'ghcr.io/test-owner/apartment-gateway@sha256:' + DIGEST
-BUILD = {'source': SHA, 'image': IMAGE, 'publisher': PUBLISHER, 'run': 123, 'signed': False}
-SBOM = b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"python"}]}'
+MANIFEST = b'{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}'
+DIGEST = 'sha256:' + hashlib.sha256(MANIFEST).hexdigest()
+IMAGE = 'ghcr.io/test-owner/apartment-gateway@' + DIGEST
+SBOM = b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"websockets","versionInfo":"15.0.1"}]}'
+DENIAL = (403, b'{"errors":[{"code":"DENIED"}]}')
 
 
 class Evidence(unittest.TestCase):
     def setUp(self):
-        self.branch = {'protected': True, 'commit': {'sha': SHA}}
-        repo = {'full_name': PUBLISHER, 'private': True}
-        self.workflow = {
-            'id': 123,
-            'run_attempt': 1,
-            'event': 'workflow_dispatch',
-            'path': verify.WORKFLOW,
-            'head_branch': 'main',
-            'head_sha': SHA,
-            'status': 'completed',
-            'conclusion': 'success',
-            'repository': repo,
-            'head_repository': repo,
-        }
-        self.artifact = {
-            'id': 456,
-            'name': 'gateway-evidence',
-            'expired': False,
-            'workflow_run': {'id': 123, 'head_sha': SHA},
-        }
-        self.bundle()
+        home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'PATH': os.environ['PATH']}, clear=True))
+        config = home / '.config'
+        config.mkdir(mode=0o700)
+        (config / 'homelab').mkdir(mode=0o700)
+        self.trust = config / 'homelab/gateway-signing.pub'
+        key = home / 'signer'
+        self._generate(key)
+        key.with_suffix('.pub').rename(self.trust)
+        self.directory = home / 'evidence'
+        self.directory.mkdir(mode=0o700)
+        self.release = self.directory / 'release.json'
+        self.sbom = self.directory / 'sbom.spdx.json'
+        self.sbom.write_bytes(SBOM)
+        raw = json.dumps({'source': SHA, 'image': IMAGE, 'version': '1.2.3',
+                          'sbom_sha256': hashlib.sha256(SBOM).hexdigest()}, sort_keys=True).encode()
+        self.release.write_bytes(raw)
+        subprocess.run(['ssh-keygen', '-Y', 'sign', '-n', 'homelab-gateway', '-f', key, self.release],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
+        self.build = {'source': SHA, 'image': IMAGE, 'release_sha256': hashlib.sha256(raw).hexdigest()}
+        self.request = {'build': self.build, 'evidence_dir': str(self.directory)}
 
-    def bundle(self, sbom=SBOM, **updates):
-        data = {'source': SHA, 'image': IMAGE, 'version': '1.2.3', 'sbom_sha256': hashlib.sha256(SBOM).hexdigest()}
-        self.release = json.dumps(data | updates).encode()
-        stream = io.BytesIO()
-        with ZipFile(stream, 'w') as z:
-            z.writestr('release.json', self.release)
-            z.writestr('sbom.spdx.json', sbom)
-        self.archive = stream.getvalue()
-        self.artifact.update(
-            digest='sha256:' + hashlib.sha256(self.archive).hexdigest(), size_in_bytes=len(self.archive)
-        )
+        credentials = {'username': 'reader', 'credential': 'fictional'}
+        self.secret = self.enterContext(patch.object(verify, 'secret', side_effect=credentials.__getitem__))
+        self.get = self.enterContext(patch.object(verify.publish, 'get', side_effect=self._registry))
+        self.owner = {'login': 'test-owner', 'type': 'User', 'id': 1}
+        self.package = {'owner': self.owner, 'id': 2, 'name': 'apartment-gateway', 'package_type': 'container',
+                        'visibility': 'private', 'repository': None}
+        self.manifest = MANIFEST
+        self.anonymous = DENIAL
 
-    def api(self, path, download=False):
-        if download:
-            self.assertEqual(path, 'actions/artifacts/456/zip')
-            return self.archive
-        return json.dumps(
-            {
-                'branches/main': self.branch,
-                'actions/runs/123': self.workflow,
-                'actions/runs/123/artifacts?name=gateway-evidence': {'total_count': 1, 'artifacts': [self.artifact]},
-            }[path]
-        ).encode()
+    @staticmethod
+    def _generate(key):
+        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'offline', '-f', key],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
 
-    def test_only_successful_pinned_private_build(self):
-        self.assertEqual(verify.provenance(BUILD, self.api), self.release)
-        for change in [
-            {'repository': {'full_name': PUBLISHER, 'private': False}},
-            {'head_repository': {'full_name': 'other/fork', 'private': True}},
-            {'event': 'pull_request'},
-            {'path': 'another.yml'},
-            {'head_branch': 'topic'},
-            {'run_attempt': 2},
-            {'head_sha': 'b' * 40},
-            {'conclusion': 'failure'},
-        ]:
-            with self.subTest(change=change), patch.dict(self.workflow, change), self.assertRaises(ValueError):
-                verify.provenance(BUILD, self.api)
-        for change in [{'protected': False}, {'commit': {'sha': 'b' * 40}}]:
-            with patch.dict(self.branch, change), self.assertRaises(ValueError):
-                verify.provenance(BUILD, self.api)
+    def _registry(self, host, path, authorization=None, accept='application/json'):
+        if host == 'api.github.com':
+            self.assertEqual(authorization, 'Bearer fictional')
+            if path == '/users/test-owner':
+                return 200, json.dumps(self.owner).encode()
+            self.assertEqual(path, '/users/test-owner/packages/container/apartment-gateway')
+            return 200, json.dumps(self.package).encode()
+        self.assertEqual(host, 'ghcr.io')
+        if path.startswith('/token?'):
+            self.assertEqual(parse_qs(urlsplit(path).query), {
+                'service': ['ghcr.io'], 'scope': ['repository:test-owner/apartment-gateway:pull']})
+            if not authorization:
+                return 200, b'{"token":"anonymous"}'
+            self.assertEqual(authorization, 'Basic ' + base64.b64encode(b'reader:fictional').decode())
+            return 200, b'{"token":"scoped"}'
+        self.assertEqual(path, '/v2/test-owner/apartment-gateway/manifests/' + DIGEST)
+        if authorization == 'Bearer anonymous':
+            return self.anonymous
+        self.assertEqual(authorization, 'Bearer scoped')
+        return 200, self.manifest
 
-    def test_hashed_zip_is_not_enough(self):
-        for change in [
-            {'digest': 'sha256:' + '0' * 64},
-            {'expired': True},
-            {'workflow_run': {'id': 789, 'head_sha': SHA}},
-        ]:
-            with patch.dict(self.artifact, change), self.assertRaises(ValueError):
-                verify.provenance(BUILD, self.api)
-        for change in [{'image': IMAGE + '1'}, {'source': 'b' * 40}, {'sbom': SBOM + b' '}, {'version': 'latest'}]:
-            self.bundle(**change)
-            with self.assertRaises(ValueError):
-                verify.provenance(BUILD, self.api)
-
-    def test_no_credential_reads_for_untrusted_names(self):
-        with patch.object(verify, 'secret', side_effect=AssertionError):
-            for update in [
-                {'publisher': '../other'},
-                {'publisher': 'someone/other'},
-                {'run': True},
-                {'image': IMAGE.replace('ghcr.io', 'ghcr-io')},
-                {'signed': 'false'},
-            ]:
-                with self.assertRaises(ValueError):
-                    verify.verify(BUILD | update)
-
-    def test_required_signature_cannot_downgrade_to_unsigned(self):
-        with (
-            patch.object(verify, 'secret', return_value='fictional'),
-            patch.object(verify, 'provenance', return_value=self.release),
-            patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'gh')),
-            self.assertRaises(subprocess.CalledProcessError),
-        ):
-            verify.verify(BUILD | {'signed': True})
+    def _reject(self, payload=None, *, before_access=True):
+        out, err = StringIO(), StringIO()
+        with (patch.object(sys, 'stdin', StringIO(payload or json.dumps(self.request))),
+              redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as failure):
+            verify.main()
+        self.assertEqual(failure.exception.code, 'Release evidence or registry authorization failed')
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual(err.getvalue(), '')
+        if before_access:
+            self.secret.assert_not_called()
+            self.get.assert_not_called()
 
     def test_only_pull_bearer_and_verified_digest_reach_the_host(self):
-        def registry(host, path, auth):
-            self.assertEqual(host, 'ghcr.io')
-            if path.startswith('/token?'):
-                self.assertEqual(
-                    parse_qs(urlsplit(path).query)['scope'], ['repository:test-owner/apartment-gateway:pull']
-                )
-                return b'{"token":"scoped"}'
-            self.assertEqual(auth, 'Bearer scoped')
-            return b'manifest'
+        out, err = StringIO(), StringIO()
+        with (patch.object(sys, 'stdin', StringIO(json.dumps(self.request))),
+              redirect_stdout(out), redirect_stderr(err)):
+            verify.main()
+        self.assertEqual(json.loads(out.getvalue()), {'image': IMAGE, 'token': 'scoped'})
+        self.assertEqual(err.getvalue(), '')
 
-        with patch.object(verify, 'secret', return_value='fictional'), patch.object(verify, 'get', registry):
-            self.assertEqual(verify.pull_token(IMAGE), 'scoped')
-            with self.assertRaises(ValueError):
-                verify.pull_token(IMAGE.replace(DIGEST, '0' * 64))
+    def test_only_exact_local_request_and_pinned_build(self):
+        for update in [
+            {'source': 'b' * 40}, {'release_sha256': '0' * 64}, {'signed': False},
+            {'image': IMAGE.replace('test-owner', 'other')}, {'image': IMAGE.replace(DIGEST, 'sha256:' + '0' * 64)},
+        ]:
+            with self.subTest(update=update), patch.dict(self.build, update):
+                self._reject()
+        for invalid in [self.build, self.request | {'evidence_dir': 'relative'},
+                        self.request | {'key': str(self.trust)}, self.request | {'build': {'image': IMAGE}}]:
+            self._reject(json.dumps(invalid))
+        self._reject('{"build":{},' + json.dumps(self.request)[1:])
 
-    def test_artifact_redirect_strips_authorization_and_blocks_foreign_hosts(self):
-        with patch.object(verify, 'HTTPSConnection') as connection:
-            first = connection.return_value.getresponse.return_value
-            first.status = 302
-            first.getheader.return_value = 'https://attacker.test/archive'
-            with self.assertRaises(ValueError):
-                verify.get('api.github.com', '/download', 'Bearer fictional', download=True)
-            first.getheader.return_value = 'https://example.blob.core.windows.net/archive?sig=one-use'
-            with self.assertRaises(ValueError):  # a second redirect must fail
-                verify.get('api.github.com', '/download', 'Bearer fictional', download=True)
-            self.assertNotIn('Authorization', connection.return_value.request.call_args.kwargs['headers'])
+    def test_repinning_edited_bytes_cannot_replace_a_signature(self):
+        modified = self.release.read_bytes() + b'\n'
+        self.release.write_bytes(modified)
+        self.build['release_sha256'] = hashlib.sha256(modified).hexdigest()
+        self._reject()
+
+    def test_missing_or_untrusted_signature_never_falls_back_to_bundle_key(self):
+        self.trust.rename(self.directory / self.trust.name)
+        self._reject()
+        self._generate(self.trust.with_suffix(''))
+        self._reject()
+        (self.directory / self.trust.name).replace(self.trust)
+        (self.directory / 'release.json.sig').unlink()
+        self._reject()
+
+    def test_missing_or_altered_inventory_blocks_credential_access(self):
+        self.sbom.write_bytes(SBOM + b' ')
+        self._reject()
+        self.sbom.unlink()
+        self._reject()
+
+    def test_public_linked_or_wrong_owner_package_never_reaches_stage(self):
+        for update in [{'visibility': 'public'}, {'repository': {'id': 3, 'private': True}},
+                       {'owner': self.owner | {'login': 'other', 'id': 4}}]:
+            with self.subTest(update=update), patch.dict(self.package, update):
+                self._reject(before_access=False)
+
+    def test_anonymous_denial_and_authenticated_digest_are_both_required(self):
+        for response in [(200, MANIFEST), (404, DENIAL[1]), (403, b'{"errors":[{"code":"TOOMANYREQUESTS"}]}')]:
+            self.anonymous = response
+            self._reject(before_access=False)
+        self.anonymous = DENIAL
+        self.manifest = MANIFEST + b' '
+        self._reject(before_access=False)
