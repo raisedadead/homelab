@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import ipaddress
 import json
@@ -10,20 +11,22 @@ import os
 import re
 import sqlite3
 import ssl
+import stat
 import subprocess
 import threading
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from websockets.asyncio.server import serve
+from websockets.asyncio.server import serve, unix_serve
 from websockets.exceptions import ConnectionClosed
 
 from scripts.display_access import Access
 from scripts.display_assets import FILES, ROOT, asset
 from scripts.display_package import load_live_package
-from scripts.display_source import validate_source, watch
+from scripts.display_source import HA_SOCKET, validate_source, watch
 from scripts.ha_feed import Roster
 
 COOKIE = '__Host-display'
@@ -71,14 +74,25 @@ def synchronized():
     return result.stdout.strip() == b'yes'
 
 
+def _host_clock(marker=Path('/run/systemd/timesync/synchronized')):
+    # Read-only host tmpfs: timesyncd must have synchronized this boot. Holdover
+    # during WAN loss is allowed; clock_ok still detects subsequent wall steps.
+    info = marker.lstat()
+    now = time.time()
+    boot = now - float(Path('/proc/uptime').read_text().split()[0])
+    return (stat.S_ISREG(info.st_mode) and info.st_uid != os.geteuid()
+            and not info.st_mode & 0o022 and boot - 1 <= info.st_mtime <= now)
+
+
 class Gateway:
-    def __init__(self, origin: str, parent: str | None, package: Path, database: Path):
+    def __init__(self, origin: str, parent: str | None, package: Path, database: Path,
+                 *, revision: str | None = None):
         self.host = authority(origin)
         if parent and (authority(parent) == self.host or urlsplit(parent).hostname == urlsplit(origin).hostname):
             raise ValueError('Use separate hosts for the display and Home Assistant')
         self.origin = origin
         self.parent = parent or "'none'"
-        config, plan = load_live_package(package)
+        config, plan = load_live_package(package, revision=revision)
         self.roster = Roster({room['id']: room['name'] for room in config['rooms']}, config['devices'])
         self.keys = {d['id'] for d in self.roster.devices}
         self.files = {route: asset(route) for route in FILES}
@@ -90,9 +104,11 @@ class Gateway:
         self.pair = (ROOT / 'display/pair.html').read_text()
         self.script = (ROOT / 'display/pair.js').read_text()
         self.access = Access(database)
-        revision = hashlib.sha256(plan)
-        revision.update(json.dumps([origin, parent, roster]).encode())
-        self.access.bind(revision.hexdigest())
+        policy = hashlib.sha256(plan)
+        policy.update(json.dumps([origin, parent, roster]).encode())
+        if revision is not None:
+            policy.update(revision.encode())
+        self.access.bind(policy.hexdigest())
         self.offset = time.time() - time.monotonic()
         self.attempts: deque[float] = deque()
         self.frame = 'null'
@@ -223,18 +239,45 @@ class Gateway:
             incoming.cancel()
             await asyncio.gather(incoming, return_exceptions=True)
 
+    def _listener(self, factory, *args, **kwargs):
+        return factory(self.stream, *args, **kwargs, process_request=self.route,
+                       process_response=self.headers, server_header=None, compression=None, max_size=256,
+                       max_queue=1, open_timeout=5, close_timeout=1, ping_interval=15, ping_timeout=10,
+                       logger=_logger)
+
     def server(self, address, port, tls):
-        return serve(self.stream, private_address(address), port, ssl=tls, process_request=self.route,
-                     process_response=self.headers, server_header=None, compression=None, max_size=256,
-                     max_queue=1, open_timeout=5, close_timeout=1, ping_interval=15, ping_timeout=10,
-                     logger=_logger)
+        return self._listener(serve, private_address(address), port, ssl=tls)
+
+    @asynccontextmanager
+    async def socket_server(self, path: Path):
+        directory = path.parent
+        if directory.resolve(strict=True) != directory:
+            raise ValueError('Use an absolute private socket directory without symlinks')
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise PermissionError('Use an owner-only socket directory')
+            # asyncio replaces stale sockets after a crash. Never steal a live
+            # listener from another gateway sharing this dedicated directory.
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.path.lexists(path) and not stat.S_ISSOCK(path.lstat().st_mode):
+                raise ValueError('Unexpected socket path')
+            server = await self._listener(unix_serve, str(path), start_serving=False)
+            async with server:
+                path.chmod(0o600)
+                await server.start_serving()
+                yield server
+        finally:
+            os.close(fd)
 
 
-async def run(args):
-    if not synchronized():
+async def run(args, *, socket_path: Path | None = None, revision: str | None = None):
+    clock = _host_clock if socket_path is not None else synchronized
+    if not clock():
         raise ValueError('Clock not synchronized')
-    tls = tls_context(args.cert, args.key)
-    gateway = Gateway(args.origin, args.parent, args.package, args.database)
+    tls = None if socket_path is not None else tls_context(args.cert, args.key)
+    gateway = Gateway(args.origin, args.parent, args.package, args.database, revision=revision)
     validate_source(args.upstream, args.token_file, gateway.roster)
     loop = asyncio.get_running_loop()
     stop = threading.Event()
@@ -244,10 +287,12 @@ async def run(args):
 
     worker = threading.Thread(target=watch, args=(args.upstream, args.token_file, gateway.roster, publish, stop),
                               daemon=True)
-    async with gateway.server(args.bind, urlsplit(args.origin).port or 443, tls):
+    listener = (gateway.socket_server(socket_path) if socket_path is not None else
+                gateway.server(args.bind, urlsplit(args.origin).port or 443, tls))
+    async with listener:
         worker.start()
         try:
-            while worker.is_alive() and gateway.clock_ok() and await asyncio.to_thread(synchronized):
+            while worker.is_alive() and gateway.clock_ok() and await asyncio.to_thread(clock):
                 await asyncio.sleep(15)
             raise RuntimeError('Clock or subscription worker lost')
         finally:
@@ -259,12 +304,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin', required=True, help='Canonical HTTPS display origin')
     parser.add_argument('--parent', help='Exact HTTPS Home Assistant origin; framing denied by default')
-    parser.add_argument('--bind', default='127.0.0.1')
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument('--bind', default='127.0.0.1')
+    transport.add_argument('--socket', type=Path, help='Private HTTP/WS listener behind the HTTPS proxy')
+    parser.add_argument('--revision', help='Approved private package digest (required with --socket)')
+    parser.add_argument('--cert', type=Path)
+    parser.add_argument('--key', type=Path)
     parser.add_argument('--upstream', required=True, help='HA WebSocket URL, without credentials')
-    for name in ('package', 'database', 'cert', 'key', 'token-file'):
+    for name in ('package', 'database', 'token-file'):
         parser.add_argument('--' + name, required=True, type=Path)
+    args = parser.parse_args()
+    if args.socket is not None:
+        if args.cert or args.key or not args.revision or args.upstream != HA_SOCKET:
+            parser.error('Socket mode requires a pinned package, the private HA socket and no TLS key or certificate')
+    elif not args.cert or not args.key:
+        parser.error('Direct HTTPS requires --cert and --key')
     try:
-        asyncio.run(run(parser.parse_args()))
+        asyncio.run(run(args, socket_path=args.socket, revision=args.revision))
     except KeyboardInterrupt:
         pass
     except (*ACCESS_ERRORS, RuntimeError, subprocess.SubprocessError):

@@ -41,6 +41,12 @@ A preview package has simulated readings and cannot be used by the gateway. Use 
 
 For an interactive private review, add `--interactive --profiles PROFILES`. Use an owner-only JSON file with exactly one entry per light key, each with boolean `brightness`, `white` and `color` fields. These enable simulated controls only. Neither the file nor the preview grants permission to operate a real device.
 
+### Rehearse LAN access
+
+From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. It uses the Ansible virtualenv, local Unbound and `dig`, and cached Docker images for Alpine, Caddy, Node and the test interpreter. It does not publish ports, change your resolver or issue public certificates.
+
+From this directory, `.venv/bin/python -B -m tests.gateway_container` exercises an image update and rollback with a disposable viewer database. The [isolated gateway](gateway/compose.yaml) has no IP network. Caddy holds the TLS key and connects through a private socket. Only the gateway mounts the token and a separate [host relay](gateway/display-ha.socket) to local Home Assistant. This is a rehearsal, not a deployment command.
+
 ### Stage and roll back the viewer
 
 Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
@@ -51,7 +57,7 @@ On a separately approved and provisioned host, `deploy ROOT RELEASE` and `rollba
 
 ### Protected read-only viewer
 
-The gateway is separate from `make display-preview`. It needs a verified registry allowlist, a private TLS key and certificate, synchronized time on Linux and a dedicated non-admin HA token file. Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. It binds loopback by default. Never forward it to the internet. Use different same-site HTTPS hosts for the viewer and HA. Framing is disabled unless `--parent` names the exact HA origin.
+The gateway is separate from `make display-preview`. It needs a verified registry allowlist, synchronized time on Linux and a dedicated read-only HA token file. Direct HTTPS also needs a private TLS key and certificate and binds loopback by default. Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. Never forward it to the internet. Use different same-site HTTPS hosts for the viewer and HA. Framing is disabled unless `--parent` names the exact HA origin.
 
 After approved startup, run `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS` locally on the gateway. Choose a different opaque viewer name for each browser. Open the display directly and enter the five-minute code once. A separate HA Webpage dashboard can then point to the same URL with sandboxing enabled. If cookies are blocked, use the direct URL. Keep the native Home dashboard for editing and fallback.
 

@@ -1,0 +1,76 @@
+# Select image ID, package revision and origin as one reviewed release. Roll back
+# by recreating with the previous tuple, never by restoring the viewer database.
+services:
+  display:
+    image: sha256:${DISPLAY_IMAGE_SHA256:?approved local image ID without prefix}
+    pull_policy: never
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # Only the private display socket and the host's fixed HA relay are reachable.
+    network_mode: none
+    command:
+      - --origin
+      - ${DISPLAY_ORIGIN:?exact HTTPS origin}
+      - --socket
+      - /run/lan/display.sock
+      - --upstream
+      - unix:///run/display-ha/ha.sock
+      - --token-file
+      - /run/private/token
+      - --database
+      - /state/viewers
+      - --package
+      - /package
+      - --revision
+      - ${DISPLAY_REVISION:?approved package digest}
+    volumes:
+      # Pre-create 0700 directories and 0400 token for 10001. Only the socket
+      # directory is shared with Caddy, read-only there and with the same UID.
+      - type: bind
+        source: /run/lan
+        target: /run/lan
+        bind: {create_host_path: false}
+      - type: bind
+        source: /run/display-ha
+        target: /run/display-ha
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /run/systemd/timesync
+        target: /run/systemd/timesync
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/display/token
+        target: /run/private/token
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/display/packages/${DISPLAY_REVISION:?approved package digest}
+        target: /package
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/display/state
+        target: /state
+        bind: {create_host_path: false}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -EsB
+        - -c
+        - |
+          import socket, sys
+          with socket.socket(socket.AF_UNIX) as s:
+              s.settimeout(2)
+              s.connect('/run/lan/display.sock')
+              s.sendall(b'GET /roster.json HTTP/1.1\r\nHost: ' + sys.argv[1].removeprefix('https://').encode() + b'\r\nConnection: close\r\n\r\n')
+              sys.exit(not s.makefile('rb').readline().startswith(b'HTTP/1.1 401 '))
+        - ${DISPLAY_ORIGIN:?exact HTTPS origin}
+      interval: 30s
+      timeout: 4s
+      retries: 3

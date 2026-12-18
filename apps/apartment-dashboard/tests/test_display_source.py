@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from websockets.exceptions import ConnectionClosed
 from websockets.frames import Opcode
-from websockets.sync.server import serve
+from websockets.sync.server import serve, unix_serve
 
 from scripts import display_source
 from scripts.ha_feed import Roster
@@ -38,6 +38,7 @@ class DisplaySourceTest(unittest.TestCase):
             'wss://user:private@example.org/api/websocket', 'wss://example.org/api/websocket?private',
             'wss://example.org/api/websocket#private', 'wss://example.org/private',
             'ws://127.0.0.1\n/api/websocket', 'http://127.0.0.1/api/websocket',
+            'unix:///run/docker.sock', 'unix:///run/display-ha/ha.sock?redirect=1',
         ):
             with self.subTest(url=url), self.assertRaises(ValueError) as error:
                 display_source.validate_source(url, self.path, self.roster)
@@ -72,7 +73,7 @@ class DisplaySourceTest(unittest.TestCase):
         self.path.unlink()
         reject(self.path)
 
-    def start(self, process_request=None):
+    def start(self, process_request=None, *, local_socket=False):
         self.connections = Queue()
         self.updates = Queue()
         stop = threading.Event()
@@ -82,14 +83,20 @@ class DisplaySourceTest(unittest.TestCase):
             self.connections.put(ws)
             done.wait(10)  # The test thread drives each real WebSocket.
 
-        server = serve(accept, '127.0.0.1', 0, process_request=process_request,
-                       ping_interval=None, close_timeout=1)
+        if local_socket:
+            path = str(self.path.with_suffix('.sock'))
+            server = unix_serve(accept, path, ping_interval=None, close_timeout=1)
+            url = f'unix://{path}'
+            self.enterContext(patch.object(display_source, 'HA_SOCKET', url))
+        else:
+            server = serve(accept, '127.0.0.1', 0, process_request=process_request,
+                           ping_interval=None, close_timeout=1)
+            url = f'ws://127.0.0.1:{server.socket.getsockname()[1]}/api/websocket'
         listener = threading.Thread(target=server.serve_forever, daemon=True)
         listener.start()
         self.addCleanup(listener.join, 2)
         self.addCleanup(server.shutdown)
         self.addCleanup(done.set)
-        url = f'ws://127.0.0.1:{server.socket.getsockname()[1]}/api/websocket'
         worker = threading.Thread(target=display_source.watch,
                                   args=(url, self.path, self.roster, self.updates.put, stop), daemon=True)
         worker.start()
@@ -144,6 +151,18 @@ class DisplaySourceTest(unittest.TestCase):
         self.assertEqual(self.updates.get(timeout=2), [
             {'id': KEY, 'availability': 'available', 'on': False, 'brightness': None}, UNKNOWN])
         self.event(ws, number, {'invalid': 'private'})
+        self.assertIsNone(self.updates.get(timeout=2))
+
+    def test_private_relay_only_subscribes_to_the_approved_lamp(self):
+        self.start(local_socket=True)
+        ws = self.registry([OTHER, LAMP])
+        self.assertEqual(ws.request.path, '/api/websocket')
+        self.assertEqual(ws.request.headers['Host'], '127.0.0.1:8123')
+        number = self.result(ws, 'subscribe_entities', None, entity_ids=['light.sample'])
+        self.event(ws, number, {'a': {'light.sample': {'s': 'off'}}})
+        self.assertEqual(self.updates.get(timeout=2), [
+            {'id': KEY, 'availability': 'available', 'on': False, 'brightness': None}, UNKNOWN])
+        ws.close()
         self.assertIsNone(self.updates.get(timeout=2))
 
     def test_no_matching_target_never_subscribes_to_all_states(self):

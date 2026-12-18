@@ -7,12 +7,13 @@ import ssl
 import stat
 import threading
 from collections.abc import Callable
+from functools import partial
 from ipaddress import ip_address
 from pathlib import Path
 from time import monotonic
 
 from websockets.exceptions import WebSocketException
-from websockets.sync.client import connect
+from websockets.sync.client import connect, unix_connect
 
 from scripts.ha_feed import Roster, snapshots
 
@@ -21,10 +22,14 @@ _logger = logging.getLogger(__name__)
 _logger.disabled = True
 _PING_INTERVAL = 10
 _PING_TIMEOUT = 5
+HA_SOCKET = 'unix:///run/display-ha/ha.sock'
+_LOOPBACK = 'ws://127.0.0.1:8123/api/websocket'
 
 
 def _policy(url: str, roster: Roster) -> Roster:
     # Only the HA endpoint. No userinfo, escaped delimiters, query or fragment.
+    if url == HA_SOCKET:
+        url = _LOOPBACK
     endpoint = re.fullmatch(
         r'(wss?)://([a-zA-Z0-9.-]{1,253}|\[[0-9a-fA-F:.]{2,45}\])(?::([0-9]{1,5}))?/api/websocket', url
     )
@@ -106,9 +111,11 @@ def _session(url, token_file, roster, stop):
         if url.startswith('wss:'):
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             context.load_default_certs()
-        with connect(url, ssl=context, proxy=None, compression=None, logger=_logger,
-                     open_timeout=3, close_timeout=1, max_size=4 << 20, max_queue=4,
-                     ping_interval=_PING_INTERVAL, ping_timeout=_PING_TIMEOUT) as ws:
+        open_stream = (partial(unix_connect, HA_SOCKET.removeprefix('unix://'), uri=_LOOPBACK)
+                       if url == HA_SOCKET else partial(connect, url, ssl=context))
+        with open_stream(proxy=None, compression=None, logger=_logger,
+                         open_timeout=3, close_timeout=1, max_size=4 << 20, max_queue=4,
+                         ping_interval=_PING_INTERVAL, ping_timeout=_PING_TIMEOUT) as ws:
             stream = snapshots(_Subscription(ws, stop), token, roster)
             del token
             for _, readings in stream:

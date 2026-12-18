@@ -382,8 +382,9 @@ def load_package(directory: Path) -> tuple[dict, bytes]:
     return roster, plan
 
 
-def load_live_package(directory: Path) -> tuple[dict, bytes]:
-    roster, plan, _, _ = _load(directory, 'live')
+def load_live_package(directory: Path, *, revision: str | None = None) -> tuple[dict, bytes]:
+    roster, plan, _, summary = _load(directory, 'live')
+    _require(revision is None or revision == summary['revision'], 'Wrong private package revision')
     return roster, plan
 
 
