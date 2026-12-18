@@ -2,7 +2,7 @@
 
 Draw the apartment once. Keep each movable object separate. A light moving across a room should change a coordinate, not a picture. Replacing a chair should change the chair, not the floor underneath it.
 
-The [display](../../apps/apartment-dashboard/README.md) currently reads one passive SVG and a separate set of light positions. The layers below describe **editable source art**, not extra files the browser needs. Keep the source even when exporting a single drawing.
+The [display](../../apps/apartment-dashboard/README.md) reads one passive SVG with separate light positions and optional room outlines. Keep the editable source even when exporting a single drawing. The [interactive review](../../apps/apartment-dashboard/README.md#try-the-lighting-controls-offline) lets you try the effects without connecting to the home.
 
 ## What belongs in each layer
 
@@ -15,6 +15,8 @@ The [display](../../apps/apartment-dashboard/README.md) currently reads one pass
 | Effects and controls | Light spread, selected-room emphasis, status and touch targets | Anything baked into the exported drawing |
 
 Fix the canvas and scale before drawing. Use the upper-left corner as the origin, right for positive X and down for positive Y. Give each object a footprint, pivot, position, rotation and stacking order. Keep the asset separate from its placement: two chairs can share one drawing. Do not crop the canvas when an object moves.
+
+In a private source file, `layers.regions` maps each room key to a list of polygons. A polygon is a list of `[x, y]` pairs between 0 and 1. Trace the visible interior, not a box around the pins. `layers.spill` uses the same format for rooms where light can pass through an opening. Use `{}` if all lights stop at the room outline. Keep both layers independent of room names, device order and the illustration.
 
 - **Move a light:** edit its private pin. On a fictional 1000 × 800 canvas, a point 350 units from the left and 480 from the top is `(0.35, 0.60)`. Move its glow and touch target together. Move a physical lamp illustration separately if needed. Never change the device binding to move a pin.
 - **Replace a chair:** reuse its pivot and orientation. Swap only that instance's asset reference. If the new chair is wider, check clearance and its shadow against neighboring objects. Recompose the export from unchanged sources; don't redraw the room.

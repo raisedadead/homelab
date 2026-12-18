@@ -2,6 +2,21 @@
 
 The studio and apartment previews use **synthetic** devices. Neither connects to a home or runs on the frame. The separate [Mac monitor](../../docs/runbooks/home-display.md#read-only-mac-monitor) shows live readings only when started explicitly.
 
+## Try the lighting controls offline
+
+Build a single file with fictional rooms and lights, then open it locally. No server or Home Assistant account is involved.
+
+```sh
+umask 077
+review=$(mktemp -d)
+.venv/bin/python -B -m scripts.display_offline --fictional --interactive "$review/index.html"
+open "$review/index.html"
+```
+
+Tap a bulb to switch it, tap a room to focus it, or choose **Show all** to remove the dimming layer. Select a device name for brightness, white temperature and colour where supported. **All devices** includes lights without pins. Use the sliders icon in the header for simulated disconnects, external switches and failures. Refresh resets the simulation. This file cannot control the house.
+
+To verify the interactive file with an installed Chromium browser, set `CHROMIUM_EXECUTABLE` to its executable path and run `node tests/review.mjs "$review/index.html"`. `node --test tests/simulation.mjs` and `.venv/bin/python -m unittest discover -s tests -p test_display_commands.py` exercise simulated feedback and the isolated server policy. Neither command adds a write route to the viewer.
+
 ## Read-only display rehearsal
 
 With the local dependencies below installed, run `make display-preview` in this directory and open [the display](http://127.0.0.1:4174/). Choose a room, then a light. The readings change automatically. **Preview** means fictional data: no sign-in, device commands, Home Assistant connection or frame required. Stop with Ctrl-C. This is separate from the interactive design studio.
@@ -21,6 +36,16 @@ Run these separately with local Docker, the cached image above and the project d
 Keep private inputs in an owner-only directory on encrypted storage outside Git. `.venv/bin/python -m scripts.display_package init SOURCE PREFERENCES` creates preferences once. Use `build SOURCE PLAN PREFERENCES NEW_DIRECTORY` instead of `init` for each revision. Preserve source, art and preferences separately in an encrypted backup. Never overwrite them to update the app. `status NEW_DIRECTORY` reports counts and the revision.
 
 A preview package has simulated readings and cannot be used by the gateway. Use `.venv/bin/python -m scripts.display_offline --preview-package NEW_DIRECTORY NEW_FILE` for private offline review. Never serve, share or install that file.
+
+For an interactive private review, add `--interactive --profiles PROFILES`. Use an owner-only JSON file with exactly one entry per light key, each with boolean `brightness`, `white` and `color` fields. These enable simulated controls only. Neither the file nor the preview grants permission to operate a real device.
+
+### Stage and roll back the viewer
+
+Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
+
+Build code only with `.venv/bin/python -B -m scripts.display_release build 1.0.0 "$work/release-1"` in an owner-only directory outside the checkout. Keep the reviewed controller separate from the release being installed. See `--help` for the target directory layout and service prerequisites.
+
+On a separately approved and provisioned host, `deploy ROOT RELEASE` and `rollback ROOT BACKUP_DIGEST` print a plan. Only append `--approve PLAN_DIGEST` after reviewing the target and change. `rollback ROOT none` stops the service. Code rollback does not restore private state or undo edits. Maintain separate encrypted backups.
 
 ### Protected read-only viewer
 
