@@ -13,7 +13,13 @@ review=$(mktemp -d)
 open "$review/index.html"
 ```
 
-**Home** shows the whole apartment. Choose a room to see its devices. Tap a light on the map or use its switch to turn it on or off. Tap the name for a control card. **Details** shows exact colour readings. Close the card to return to the same spot. The list icon includes devices without map pins. The clock returns to the quiet screen.
+**Home** shows the whole apartment. Choose a room or use the list to find lights without map pins. Tap a light on the map or use its switch. Room changes stay pending until the simulation responds. A partial result means only some lights changed. Tap a name for its control card, **Details** for exact colour readings and **X** to close in place. **Clock** opens the quiet screen directly. Browser Back and Forward still work.
+
+Choose **Light**, **Dark** or **Auto** under **Appearance**. Auto uses Light from 07:00 until 22:00 local time and Dark otherwise. This does not change screen brightness or sleep.
+
+On **Home**, choose **Edit layout** beside **Simulated**. Select a room or fixture to rename or reorder it. Tap the plan to place a pin, use arrow keys to move it or choose **Unplace**. **Preview** the draft, then **Edit**, **Save** or **Cancel**. **Reset** and **Import** change only the draft. Import requires a matching version 1 preview file.
+
+**Save** keeps preferences in this browser for this drawing and device list. It never edits source files. If storage is blocked, **Apply** lasts until reload. **Export** downloads `display-preferences.json`. Keep it private: it contains names, icons, order, pin changes, preview IDs and a drawing fingerprint, but no Home Assistant bindings.
 
 **Frame** previews screen brightness, sleep and the device menu. Wake with one tap. The sliders icon simulates external changes and connection problems. Refresh resets the simulation. Nothing here changes a real light, screen or device setting.
 
@@ -31,7 +37,9 @@ Run these separately with local Docker, the cached image above and the project d
 
 | Command | What it checks |
 |---|---|
-| `node tests/gateway.mjs` | Temporary TLS, one-time pairing, read-only updates from isolated HA, revocation and a sandboxed iframe on a second loopback origin. Requires OpenSSL. Not a live HA sidebar. |
+| `node tests/editor.mjs` | Build a fictional interactive file and exercise layout editing with `CHROMIUM_EXECUTABLE` set. No Home Assistant required. |
+| `node tests/gateway.mjs` | Temporary TLS, pairing, read-only updates, revocation and a generic sandboxed iframe on a second loopback origin. Requires OpenSSL. Does not open the Home Assistant sidebar. |
+| `node tests/sidebar.mjs` | Open an authenticated Home Assistant Webpage from the sidebar in a networkless Python TLS lab. Exercise pairing, navigation, stale readings, recovery and revocation at laptop and phone sizes. Requires OpenSSL and `CHROMIUM_EXECUTABLE`. Fictional lights only, not a live installation. |
 | `.venv/bin/python -B tests/persistence` | Native dashboard save, reviewed CLI edit, restart, local role tasks and encrypted restore. Uses the Ansible virtualenv, jq, age and fictional Homebridge files. No bridge starts. |
 | `.venv/bin/python -m scripts.display_offline --fictional /tmp/display.html` | Build a new, standalone simulated page with Bun. No server. The [unsigned launcher](../../docs/runbooks/home-display.md#offline-launcher-trial) uses this page. |
 
