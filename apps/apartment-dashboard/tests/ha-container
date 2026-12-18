@@ -6,6 +6,10 @@ mode=${1-}
 cd "$(dirname "$0")/.."
 case "$#:$mode" in
   0:|1:--browser) set -- ;;
+  1:--sidebar)
+    set -- --cidfile "${SIDEBAR_CIDFILE:?Run node tests/sidebar.mjs}" -e SIDEBAR_ORIGIN \
+      --mount "type=bind,source=$PWD/tests/sidebar-ha,target=/test/sidebar_ha.py,readonly" \
+      --log-driver=none ;;
   1:--trial)
     set -- --cidfile "${TRIAL_CIDFILE:?Run node tests/trial.mjs}" \
       --mount "type=bind,source=$PWD/tests/trial-ha,target=/test/trial_ha.py,readonly" \
@@ -35,6 +39,7 @@ from scripts.ha_feed import Roster
 
 browser = sys.argv[1:] == ['--browser']
 trial = sys.argv[1:] == ['--trial']
+sidebar = sys.argv[1:] == ['--sidebar']
 
 async def main():
     hass = core.HomeAssistant('/config')
@@ -48,8 +53,12 @@ async def main():
     await bootstrap.async_process_ha_core_config(hass, {'time_zone': 'UTC', 'unit_system': 'metric'})
     for component in ('homeassistant', 'http', 'websocket_api'):
         assert await setup.async_setup_component(hass, component, config)
-    for section in (area_registry, device_registry, entity_api):
-        assert section.async_setup(hass)
+    if sidebar:
+        import sidebar_ha
+        await sidebar_ha.setup_frontend(hass, config)
+    else:
+        for section in (area_registry, device_registry, entity_api):
+            assert section.async_setup(hass)
     await hass.async_start()
     try:
         registry = entity_registry.async_get(hass)
@@ -95,6 +104,9 @@ async def main():
             initial = await receive()
             assert initial == [
                 {'id': key, 'availability': 'available', 'on': True, 'brightness': 80}, unknown]
+            if sidebar:
+                await sidebar_ha.exercise(hass, first, initial, receive, refresh, issue)
+                return
             if browser:
                 print(json.dumps({'registry_id': first.id, 'readings': initial}), flush=True)
                 await asyncio.to_thread(input)
@@ -126,7 +138,7 @@ async def main():
         await hass.async_stop()
 
 logging.basicConfig(level=logging.ERROR)
-signal.alarm(75 if browser or trial else 30)
+signal.alarm(120 if sidebar else 75 if browser or trial else 30)
 asyncio.run(main())
 PY
 )" "$mode"

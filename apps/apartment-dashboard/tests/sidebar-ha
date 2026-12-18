@@ -1,0 +1,69 @@
+"""Guest-only HA frontend and two temporary Lovelace dashboards for tests/sidebar.mjs."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+from homeassistant import setup
+from homeassistant.auth.const import GROUP_ID_READ_ONLY
+from homeassistant.components import onboarding
+from homeassistant.helpers import recorder
+
+
+async def setup_frontend(hass, config):
+    # A fresh, already-onboarded test instance. Running the first-use wizard
+    # would also start integrations for external weather and radio services.
+    store = onboarding.OnboardingStorage(hass, onboarding.STORAGE_VERSION, onboarding.STORAGE_KEY, private=True)
+    await store.async_save({'done': onboarding.STEPS})
+    config['lovelace'] = {'dashboards': {
+        'native-room': {'mode': 'yaml', 'title': 'Native lights', 'filename': 'native.yaml'},
+        'wall-display': {'mode': 'yaml', 'title': 'Apartment', 'filename': 'display.yaml'},
+    }}
+    # The frontend subscribes to these core APIs on startup, even on a single
+    # dashboard. Load them explicitly without enabling discovery/default_config.
+    config['recorder'] = {}
+    recorder.async_initialize_recorder(hass)
+    for component in ('persistent_notification', 'brands', 'labs', 'recorder', 'frontend'):
+        assert await setup.async_setup_component(hass, component, config), component
+
+
+def dashboards(key):
+    # This is HA's Webpage dashboard strategy, not a custom panel or iframe shell.
+    url = f'{os.environ["SIDEBAR_ORIGIN"]}/#device/{key}'
+    webpage = {'strategy': {'type': 'iframe', 'url': url}}
+    card = {'type': 'entities', 'show_header_toggle': False,
+            'entities': [{'entity': 'light.rehearsal', 'name': 'Native lamp'}]}
+    Path('/config/native.yaml').write_text(json.dumps({'views': [{'cards': [card]}]}))
+    Path('/config/display.yaml').write_text(json.dumps(webpage))
+
+
+async def exercise(hass, first, initial, receive, refresh, issue):
+    await hass.async_add_executor_job(dashboards, initial[0]['id'])
+    user = await hass.auth.async_create_system_user('Sidebar', group_ids=[GROUP_ID_READ_ONLY], local_only=True)
+    assert user.local_only and not user.is_admin and not user.is_owner
+    session = await hass.auth.async_create_refresh_token(user)
+    try:
+        # Only the runner reads this pipe. No Docker log, URL or saved profile.
+        print(json.dumps({'token': hass.auth.async_create_access_token(session),
+                          'registry_id': first.id, 'readings': initial}), flush=True)
+        while True:
+            try:
+                event = await asyncio.to_thread(input)
+            except EOFError:
+                return
+            if event == 'change':
+                hass.states.async_set(first.entity_id, 'off')
+            elif event == 'loss':
+                # Lose only the feed. The separate HA browser must stay signed in.
+                hass.auth.async_remove_refresh_token(refresh)
+            elif event == 'recover':
+                hass.states.async_set(first.entity_id, 'on', {'brightness': 102})
+                refresh = await issue()
+            else:
+                raise ValueError('Unknown sidebar event')
+            readings = await receive()
+            assert (readings is None) == (event == 'loss')
+            print(json.dumps(readings), flush=True)
+    finally:
+        hass.auth.async_remove_refresh_token(session)
