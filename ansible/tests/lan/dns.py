@@ -42,21 +42,24 @@ class Upstream(asyncio.DatagramProtocol):
         self.transport.sendto(packet[:2] + header + question + record, peer)
 
 
-def loopback_config(source, port, upstream_port, trusted):
+def fixture_config(rendered):
+    source = (rendered / "unbound.conf").read_text()
     endpoints = re.findall(r"^\s*((?:interface|port|forward-addr):.*)$", source, re.MULTILINE)
     if endpoints != ["interface: 172.29.71.2", "port: 53", "forward-addr: 172.29.71.3"]:
         raise ValueError("expected the rendered ansible/tests/lan/inventory.yml fixture")
-    # Use both loopbacks for distinct clients without adding any IP aliases.
     # Remove Unbound's built-in .test zone so it cannot hide forwarding bugs.
+    return source.replace("server:\n", 'server:\n    local-zone: "test." nodefault\n    outbound-msg-retry: 1\n')
+
+
+def loopback_config(source, port, upstream_port, trusted):
+    # Use both loopbacks for distinct clients without adding any IP aliases.
     blocked = IPv4Network("0.0.0.0/0").address_exclude(IPv4Network("127.0.0.0/8"))
     settings = [
         "interface: 127.0.0.1",
         "interface: ::1",
-        'local-zone: "test." nodefault',
         "do-not-query-localhost: no",
         "do-not-query-address: ::/0",
         *(f"do-not-query-address: {net}" for net in blocked),
-        "outbound-msg-retry: 1",
     ]
     config = (
         source.replace("interface: 172.29.71.2", "\n    ".join(settings))
@@ -87,20 +90,18 @@ async def resolver(source, directory, upstream_port, trusted):
                     raise RuntimeError(line.decode())
             else:
                 raise RuntimeError("Unbound stopped before startup")
-        yield port
+        yield ("127.0.0.1", port), ("::1", port)
     finally:
         if process.returncode is None:
             process.terminate()
         await process.wait()
 
 
-async def query(
-    port, name, status="NOERROR", *, restricted=False, tcp=False, kind="A", address=None, ttl=None
-):
-    client = "@::1" if restricted else "@127.0.0.1"
+async def query(server, name, status="NOERROR", *, tcp=False, kind="A", address=None, ttl=None):
+    host, port = server
     dig = await asyncio.create_subprocess_exec(
         "dig",
-        client,
+        f"@{host}",
         "-p",
         str(port),
         name + ".",
@@ -126,20 +127,34 @@ async def query(
         assert records and 0 < int(records[0][1]) <= ttl, result
 
 
-async def local_answers(port):
+async def local_answers(server):
     for name in (
         "home.lan.example.test",
         "display.lan.example.test",
         "console.lan.example.test",
         "home.example.test",
     ):
-        await query(port, name, address="172.29.71.2", ttl=60)
-    await query(port, "display.lan.example.test", restricted=True, tcp=True, address="172.29.71.2")
-    await query(port, "unknown.lan.example.test", "NXDOMAIN", ttl=60)
-    await query(port, "nested.unknown.lan.example.test", "NXDOMAIN", restricted=True)
-    await query(port, "home.example.test", kind="AAAA")
-    await query(port, "lan.example.test", "REFUSED", kind="DS")
-    await query(port, "cold.example.test", "REFUSED", restricted=True)
+        await query(server, name, address="172.29.71.2", ttl=60)
+    await query(server, "unknown.lan.example.test", "NXDOMAIN", ttl=60)
+    await query(server, "home.example.test", kind="AAAA")
+    await query(server, "lan.example.test", "REFUSED", kind="DS")
+
+
+async def restricted_answers(server):
+    await query(server, "display.lan.example.test", tcp=True, address="172.29.71.2")
+    await query(server, "nested.unknown.lan.example.test", "NXDOMAIN")
+    await query(server, "cold.example.test", "REFUSED")
+
+
+async def public_answers(server):
+    await query(server, "www.example.test", address="192.0.2.1", ttl=30)
+    await query(server, "long.example.test", address="192.0.2.1", ttl=3600)
+    await query(server, "absent.example.test", "NXDOMAIN", ttl=20)
+
+
+async def cached_answers(server):
+    await query(server, "www.example.test", tcp=True, address="192.0.2.1", ttl=30)
+    await query(server, "absent.example.test", "NXDOMAIN", ttl=20)
 
 
 async def rehearse(source, directory):
@@ -148,26 +163,25 @@ async def rehearse(source, directory):
     )
     upstream_port = transport.get_extra_info("sockname")[1]
     try:
-        async with resolver(source, directory, upstream_port, None) as port:
-            await query(port, "display.lan.example.test", "REFUSED")
-        async with resolver(source, directory, upstream_port, "172.29.71.16/28") as port:
-            await local_answers(port)
+        async with resolver(source, directory, upstream_port, None) as (unknown, _):
+            await query(unknown, "display.lan.example.test", "REFUSED")
+        async with resolver(source, directory, upstream_port, "172.29.71.16/28") as (home, restricted):
+            await local_answers(home)
+            await restricted_answers(restricted)
             assert upstream.requests == 0, "private or restricted query escaped"
-            await query(port, "www.example.test", address="192.0.2.1", ttl=30)
-            await query(port, "www.example.test", "REFUSED", restricted=True)
-            await query(port, "long.example.test", address="192.0.2.1", ttl=3600)
-            await query(port, "absent.example.test", "NXDOMAIN", ttl=20)
+            await public_answers(home)
+            await query(restricted, "www.example.test", "REFUSED")
             assert upstream.requests == 3
             upstream.online = False
-            await query(port, "www.example.test", tcp=True, address="192.0.2.1", ttl=30)
-            await query(port, "absent.example.test", "NXDOMAIN", ttl=20)
+            await cached_answers(home)
             assert upstream.requests == 3, "cache hit sent upstream"
-        async with resolver(source, directory, upstream_port, "172.29.71.48/28") as port:
-            await local_answers(port)
+        async with resolver(source, directory, upstream_port, "172.29.71.48/28") as (admin, restricted):
+            await local_answers(admin)
+            await restricted_answers(restricted)
             assert upstream.requests == 3
-            await query(port, "www.example.test", "SERVFAIL")
+            await query(admin, "www.example.test", "SERVFAIL")
             assert upstream.requests > 3, "cold trusted lookup never tried the forwarder"
-            await query(port, "display.lan.example.test", address="172.29.71.2")
+            await query(admin, "display.lan.example.test", address="172.29.71.2")
     finally:
         transport.close()
 
@@ -180,5 +194,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
         os.environ["HOME"] = temp  # No per-user dig options.
-        asyncio.run(rehearse((args.rendered / "unbound.conf").read_text(), Path(temp)))
+        asyncio.run(rehearse(fixture_config(args.rendered), Path(temp)))
     print("DNS: local answers, ACLs, cache, WAN loss and cold restart passed on loopback")

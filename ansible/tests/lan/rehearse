@@ -10,5 +10,6 @@ ansible-playbook -i localhost, playbooks/lan.yml \
     -e "lan_inventory=$PWD/tests/lan/inventory.yml" -e "lan_revision=$lab/edge"
 unbound-checkconf "$lab/edge/unbound.conf"
 python tests/lan/dns.py "$lab/edge"
+python tests/lan/dns_docker.py "$lab/edge"
 tests/lan/time.sh
 python tests/lan/edge.py "$lab/edge"
