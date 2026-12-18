@@ -50,6 +50,9 @@ try {
       if (r.left < -1 || r.right > innerWidth + 1) return false;
 
       if (r.height < 47.9 || r.width < 47.9) return false;
+
+      if (el.matches('.frame-preview button, [data-room-power]') &&
+          (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) return false;
     }
     return true;
   }));
@@ -124,7 +127,7 @@ try {
     check(await card.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
   };
   const back = async () => {
-    await card.locator('.close-card').tap();
+    await card.getByRole('button', { name: 'Close', exact: true }).tap();
     await view('plan');
   };
   await open();
@@ -284,10 +287,14 @@ try {
   check((await preview.locator('h2').innerText()).includes('Open Frameo'));
   await preview.locator('.frame-return').tap();
   await preview.locator('.frame-return').tap();
-  await preview.locator('[data-frame-dim]').tap();
-  check(await setting.inputValue() === '5');
-  await preview.locator('[data-frame-dim]').tap();
-  check(await setting.inputValue() === '68');
+  const dim = preview.locator('[data-frame-dim]');
+
+  for (const [name, percent] of [['Normal', '5'], ['Dim now', '68']]) {
+    await dim.tap();
+    check(await setting.inputValue() === percent);
+    const action = preview.getByRole('button', { name, exact: true });
+    check((await action.innerText()).trim() === name && await action.locator('svg').isVisible());
+  }
   await preview.locator('[data-frame-sleep]').tap();
   await page.locator('[data-frame-wake]').tap();
   await frame.tap();
@@ -296,6 +303,12 @@ try {
   check(await setting.inputValue() === '100');
   await page.keyboard.press('Escape');
   await directory.waitFor();
+  check(await frame.evaluate(el => el === document.activeElement));
+  await frame.tap();
+  const close = preview.getByRole('button', { name: 'Close', exact: true });
+  check(!await close.innerText() && await close.locator('svg').isVisible());
+  await close.tap();
+  await preview.waitFor({ state: 'hidden' });
   check(original === await states() && await frame.evaluate(el => el === document.activeElement));
   check(!failed);
   console.log(`PASS: interactive lights, ${count} mapped, list-only, room focus, power, dimming, whites, RGB, stale, external, denied, recovery, 12 layouts, offline only`);

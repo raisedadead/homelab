@@ -21,7 +21,9 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   };
 
   const bar = element('header', 'bar');
-  const back = link('overview', 'back', 'back', 'Back');
+  const back = link('overview', 'back', 'back');
+  back.title = 'Back';
+  back.setAttribute('aria-label', back.title);
   back.dataset.back = '';
   const clock = link('overview', 'clock', 'clock');
   clock.setAttribute('aria-label', 'Clock');

@@ -1,14 +1,14 @@
 import { element, label } from './pages.js';
 import { symbol } from './symbols.js';
 
-const destinations = {
-  'Open Frameo': 'Open the photo frame once without changing the Home app.',
-  'Wi-Fi': 'View networks and connection settings.',
-  'Android settings': 'Open the system settings for the frame.',
-  'Home app': 'Choose which app opens when you press Home.',
-  'Switch to Coming soon': 'Use the built-in welcome screen instead of the dashboard at startup.',
-  'Withdraw from Home': 'Remove Home display from the Home app chooser and return to Frameo.',
-};
+const destinations = [
+  ['photo', 'Open Frameo', 'Open the photo frame once without changing the Home app.'],
+  ['wifi', 'Wi-Fi', 'View networks and connection settings.'],
+  ['gear', 'Android settings', 'Open the system settings for the frame.'],
+  ['home', 'Home app', 'Choose which app opens when you press Home.'],
+  ['clock', 'Switch to Coming soon', 'Use the built-in welcome screen instead of the dashboard at startup.'],
+  ['exit', 'Withdraw from Home', 'Remove Home display from the Home app chooser and return to Frameo.'],
+];
 
 export function framePreview() {
   const trigger = element('button', 'frame-menu');
@@ -19,12 +19,13 @@ export function framePreview() {
 
   const shade = element('div', 'frame-shade');
   const dialog = element('dialog', 'frame-preview');
+  const dimAction = symbol('dim') + 'Dim now';
   dialog.setAttribute('closedby', 'any');
   dialog.setAttribute('aria-labelledby', 'frame-title');
   dialog.innerHTML = `
     <header>
       <h1 id="frame-title">Frame preview</h1>
-      <button>Close</button>
+      <button class="close-card" aria-label="Close">${symbol('close')}</button>
     </header>
     <section>
       <div class="frame-level">
@@ -32,10 +33,10 @@ export function framePreview() {
         <input id="frame-brightness" data-frame-brightness class="light-range" type="range"
           min="1" max="100" value="100" autofocus>
       </div>
-      <button data-frame-system>Use system brightness</button>
+      <button data-frame-system>${symbol('settings')}Use system brightness</button>
       <div class="frame-modes">
-        <button data-frame-dim>Dim now</button>
-        <button data-frame-sleep aria-describedby="frame-sleep-note">Sleep</button>
+        <button data-frame-dim>${dimAction}</button>
+        <button data-frame-sleep aria-describedby="frame-sleep-note">${symbol('moon')}Sleep</button>
       </div>
       <p id="frame-sleep-note">Tap once to wake the preview dimly.</p>
       <button data-frame-recovery>Device menu ${symbol('next')}</button>
@@ -54,17 +55,20 @@ export function framePreview() {
     slider.style.setProperty('--fill', `${(percent - 1) / 99 * 100}%`);
     slider.setAttribute('aria-valuetext', `${percent}%`);
     label(value, `${percent}%`);
-    label(dim, restoreLevel == null ? 'Dim now' : 'Normal');
     shade.style.opacity = (100 - percent) / 100;
   }
 
   function setNormal(percent) {
+    if (restoreLevel != null) dim.innerHTML = dimAction;
     restoreLevel = null;
     brightness(percent);
   }
 
   function dimNow() {
-    restoreLevel ??= slider.valueAsNumber;
+    if (restoreLevel == null) {
+      restoreLevel = slider.valueAsNumber;
+      dim.innerHTML = symbol('sun') + 'Normal';
+    }
     brightness(Math.min(restoreLevel, 5));
   }
 
@@ -79,6 +83,7 @@ export function framePreview() {
   const wake = element('button', '');
   wake.dataset.frameWake = '';
   wake.setAttribute('aria-label', 'Wake screen');
+  wake.innerHTML = symbol('power');
   wake.onclick = () => sleep.close();
   sleep.append(wake);
   controls.querySelector('[data-frame-sleep]').onclick = () => {
@@ -105,8 +110,10 @@ export function framePreview() {
     focus.focus({ preventScroll: focus === title || focus === name });
   }
 
-  for (const [action, detail] of Object.entries(destinations)) {
-    const button = element('button', '', action);
+  for (const [icon, action, detail] of destinations) {
+    const button = element('button', '');
+    button.innerHTML = symbol(icon);
+    button.append(action);
     button.onclick = () => {
       label(name, `Simulated: ${action}`);
       label(description, detail);

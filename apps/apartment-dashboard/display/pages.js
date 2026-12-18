@@ -180,7 +180,9 @@ function deviceCard(widgets) {
   node.setAttribute('aria-labelledby', 'device-title');
   node.setAttribute('closedby', 'any');
   const header = element('header', 'card-header');
-  const close = element('button', 'close-card', 'Close');
+  const close = element('button', 'close-card');
+  close.innerHTML = icon('close');
+  close.setAttribute('aria-label', 'Close');
   close.autofocus = true;
   close.onclick = () => node.close();
   const location = element('p', 'location');
@@ -200,8 +202,10 @@ function deviceCard(widgets) {
   node.append(header, status, metrics);
   const controls = widgets?.detail(node);
   const details = element('details', 'technical');
+  const disclosure = element('summary', '', 'Details');
+  disclosure.insertAdjacentHTML('afterbegin', icon('next'));
   const precise = element('p', '');
-  details.append(element('summary', '', 'Details'), precise);
+  details.append(disclosure, precise);
   node.append(details);
   return {
     node,
@@ -298,8 +302,8 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
     const tile = link(path, 'room', glyph);
     tile.dataset.room = id;
     tile.append(element('strong', '', name), element('span', 'value'));
-    tile.insertAdjacentHTML('beforeend', icon('next'));
     const choice = tile.cloneNode(true);
+    choice.insertAdjacentHTML('beforeend', icon('next'));
     grid.append(tile);
     choices.append(choice);
 

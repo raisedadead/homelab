@@ -34,6 +34,7 @@ function powerButton(device, name, controls) {
     if (controls.available(device)) controls.send(device, { on: !device.on });
   });
   power.dataset.power = device.id;
+  power.innerHTML = icon('power');
   return {
     power,
     update(available, pending) {
@@ -141,7 +142,6 @@ function colors(parent, device, controls) {
     swatch.title = name;
     swatch.dataset.swatch = color;
     swatch.style.setProperty('--swatch', color);
-    swatch.innerHTML = icon('check');
     choices.append(swatch);
     return swatch;
   });
@@ -150,7 +150,10 @@ function colors(parent, device, controls) {
     updatePicker(available, pending);
     for (const swatch of swatches) {
       lock(swatch, available, pending);
-      swatch.setAttribute('aria-pressed', !device.kelvin && device.color === swatch.dataset.swatch);
+      const selected = !device.kelvin && device.color === swatch.dataset.swatch;
+      swatch.setAttribute('aria-pressed', selected);
+
+      if (selected !== swatch.hasChildNodes()) swatch.innerHTML = selected ? icon('check') : '';
     }
   };
 }
@@ -191,6 +194,9 @@ export function lightControls(controls) {
         if (targets.length >= 2) controls.room(targets, turnOn);
       });
       power.dataset.roomPower = '';
+      const caption = element('span', '');
+      power.innerHTML = icon('power');
+      power.append(caption);
       panel.insertBefore(header, heading);
       header.append(heading, power);
       return group => {
@@ -223,7 +229,7 @@ export function lightControls(controls) {
 
         if (power.hidden) return;
         const text = pending ? 'Updating lights' : turnOn ? 'Turn lights on' : 'Turn lights off';
-        label(power, text);
+        label(caption, text);
         power.setAttribute('aria-label', `${text}, ${group.name}`);
         power.setAttribute('aria-busy', pending);
       };

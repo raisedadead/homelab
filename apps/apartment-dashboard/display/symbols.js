@@ -8,10 +8,18 @@ function drawing(outline, emitter) {
 
 const symbols = {
   home: icon('home'),
-  frame: drawing('M2 4H22V20H2ZM5 7H19V17H5ZM5 16L10 11L14 15L16 13L19 16M15 10H15.5'),
+  photo: drawing('M2 4H22V20H2ZM5 7H19V17H5ZM5 16L10 11L14 15L16 13L19 16M15 10H15.5'),
   clock: drawing('M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 6V12L16 14'),
   devices: icon('list'),
   frame: drawing('M4 4H20Q22 4 22 6V18Q22 20 20 20H4Q2 20 2 18V6Q2 4 4 4ZM5 7H19V17H5Z'),
+  close: icon('close'),
+  power: icon('power'),
+  wifi: drawing('M2 8Q12 -1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16M12 20V19.5'),
+  exit: drawing('M10 3H4V21H10M9 12H22M17 7L22 12L17 17'),
+  dim: drawing('M2 18H22M6 15A6 6 0 0 1 18 15M12 4V6M4 7L5.5 8.5M20 7L18.5 8.5M9 21H15'),
+  gear: drawing(
+    'M10 2H14L15 5L17 6L20 5L22 9L19.5 11V13L22 15L20 19L17 18L15 19L14 22H10L9 19L7 18L4 19L2 15L4.5 13V11L2 9L4 5L7 6L9 5ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z',
+  ),
   back: icon('back'),
   next: icon('next'),
   sun: icon('sun'),

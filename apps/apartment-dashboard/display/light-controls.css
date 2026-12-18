@@ -8,9 +8,10 @@
 .light-header h1, .light-status .reading { min-width: 0; overflow-wrap: anywhere; }
 .light-room {
   flex: none;
+  gap: .4em;
   min-height: 48px;
   padding: .5em .75em;
-  min-inline-size: min(9.5em, 100%);
+  min-inline-size: min(11.25em, 100%);
   max-inline-size: 100%;
   border: 1px solid var(--accent);
   color: var(--accent);
@@ -26,6 +27,8 @@
 .light-row .row { padding-inline: .12em; column-gap: .55em; }
 .light-dimmer .row { padding-block: .7em .15em; }
 .light-power {
+  --track: var(--key, var(--panel));
+  --thumb: var(--muted);
   display: grid;
   flex: none;
   padding: 0;
@@ -33,34 +36,44 @@
   min-height: max(48px, 2.5em);
   color: var(--ink);
 }
-.light-power::before, .light-power::after {
-  content: '';
+.light-power[aria-pressed="true"] {
+  --track: var(--accent);
+  --thumb: var(--on-accent);
+}
+.light-power::before, .light-power svg {
   grid-area: 1 / 1;
   box-sizing: border-box;
   border-radius: 2em;
 }
 .light-power::before {
+  content: '';
   inline-size: max(56px, 3.6em);
   block-size: 2em;
   border: 2px solid var(--muted);
-  background: var(--key);
+  background: var(--track);
 }
-.light-power::after {
+.light-power svg {
   justify-self: start;
   margin-inline: .25em;
   inline-size: 1.5em;
   block-size: 1.5em;
-  background: var(--muted);
+  padding: .16em;
+  stroke-width: 2.3;
+  color: var(--track);
+  background: var(--thumb);
 }
-.light-power[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
-.light-power[aria-pressed="true"]::after { justify-self: end; background: var(--on-accent); }
+.light-power[aria-pressed="true"]::before { border-color: var(--track); }
+.light-power[aria-pressed="true"] svg { justify-self: end; }
 .light-power:not([aria-pressed])::before { border-style: dashed; }
-.light-power:not([aria-pressed])::after { display: none; }
-.light-power[aria-busy="true"]::after {
+.light-power:not([aria-pressed]) svg { justify-self: center; }
+.light-power:is([aria-busy="true"], :not([aria-pressed])) svg {
   background: transparent;
-  border: .25em dotted var(--muted);
+  color: var(--thumb);
 }
-.light-power[aria-busy="true"][aria-pressed="true"]::after { border-color: var(--on-accent); }
+.light-power[aria-busy="true"] svg {
+  border: .14em dotted currentColor;
+  padding: .08em;
+}
 .light-power:focus-visible, .light-swatch:focus-visible { outline-offset: 0; }
 
 /* Interactive cards show the readings beside the controls. */
@@ -196,7 +209,6 @@
   stroke-width: 2.6;
   forced-color-adjust: none;
 }
-.light-swatch[aria-pressed="false"] svg { visibility: hidden; }
 .light-swatch[aria-pressed="true"]::before { outline: 2px solid var(--ink); outline-offset: 1px; }
 :is(.light-row, .light-detail, .light-header) :is(button, input):is(:disabled, [aria-disabled]) {
   opacity: .55;
@@ -214,5 +226,5 @@
 }
 @media (forced-colors: active) {
   .light-range { --track: CanvasText; }
-  .light-power::after { border: 3px solid ButtonText; }
+  .light-power[aria-pressed][aria-busy="false"] svg { border: 2px solid ButtonText; padding: .05em; }
 }

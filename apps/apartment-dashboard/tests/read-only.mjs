@@ -121,7 +121,10 @@ try {
       await view('device');
       assert.equal(await real.locator('dialog[open] h2').textContent(), roster.devices[0].name);
       await targets(real, `Device · ${size}`);
-      await real.locator('.close-card').tap();
+      const close = real.getByRole('dialog').getByRole('button', { name: 'Close', exact: true });
+      assert.equal(await close.innerText(), '');
+      assert.ok(await close.locator('svg').isVisible(), `Visible close icon · ${size}`);
+      await close.tap();
       await view('plan');
       assert.ok(await focused(pin), `Back to map pin · ${size}`);
       for (const area of roster.rooms) {
@@ -141,7 +144,7 @@ try {
   assert.equal(await real.locator(`[data-pin="${unmapped}"]`).count(), 0);
   await real.locator(`[data-device="${unmapped}"]`).first().tap();
   await real.locator('[data-view=device]').waitFor();
-  await real.locator('.close-card').tap();
+  await real.getByRole('button', { name: 'Close', exact: true }).press('Enter');
   await real.locator('[data-view=plan]').waitFor();
   await real.goForward();
   await real.locator('[data-view=device]').waitFor();

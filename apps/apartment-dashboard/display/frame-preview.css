@@ -17,6 +17,7 @@
   width: min(26em, 100% - 24px);
   max-width: none;
   max-height: calc(100dvh - 24px);
+  overflow: auto;
   scroll-padding-top: calc(var(--control) + 1.5em);
   padding: 0;
   overflow-wrap: anywhere;
@@ -55,8 +56,8 @@
 }
 .frame-level span { color: var(--accent); }
 .frame-level input { grid-column: 1 / -1; min-height: var(--control); }
-.frame-modes { grid-template-columns: 1fr 1fr; }
-.frame-preview button {
+.frame-modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5em), 1fr)); }
+.frame-preview section button {
   gap: .35em;
   padding: .45em .7em;
   min-height: var(--control);
@@ -71,6 +72,7 @@
 }
 .frame-devices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr)); }
 .frame-devices :is(h2, p, .frame-return) { grid-column: 1 / -1; }
+.frame-devices button { text-wrap: balance; }
 
 .frame-sleep, .frame-sleep button, .frame-sleep::backdrop { background: black; }
 .frame-sleep, .frame-sleep button {
@@ -84,4 +86,6 @@
   border-radius: 0;
 }
 .frame-sleep button:is(:hover, :active) { box-shadow: none; scale: none; }
-.frame-sleep button:focus-visible { outline-color: white; }
+.frame-sleep button svg { visibility: hidden; }
+.frame-sleep button:focus-visible { color: white; outline-color: white; }
+.frame-sleep button:focus-visible svg { visibility: visible; }
