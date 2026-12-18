@@ -21,26 +21,36 @@ import java.io.IOException;
 // Keep the boot path independent of the display process, its resources and the network.
 public final class RecoveryActivity extends Activity {
   private static final int BOOT_WINDOW_MS = 3000;
-  private final Runnable openDisplay = () -> open(new Intent(this, DisplayActivity.class));
+  private final Runnable openDisplay = () -> open(new Intent(this, DisplayActivity.class)
+      .putExtra(DisplayActivity.NATIVE_ONLY, nativeOnly()));
   private LinearLayout menu;
   private ComponentName home;
   private Button homeButton;
   private Button pauseButton;
+  private Button startupButton;
+  private Button displayButton;
 
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     home = new ComponentName(this, getPackageName() + ".Home");
-    menu = new LinearLayout(this);
-    menu.setOrientation(LinearLayout.VERTICAL);
-    menu.setGravity(Gravity.CENTER);
-    setContentView(menu);
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setGravity(Gravity.CENTER);
+    setContentView(root);
 
-    pauseButton = addButton("Stay in recovery");
+    pauseButton = addButton(root, "Stay in recovery");
     pauseButton.setOnClickListener(view -> cancelStartup());
     pauseButton.setVisibility(View.GONE);
-    button("Open display", openDisplay);
+    menu = new LinearLayout(this);
+    menu.setOrientation(LinearLayout.VERTICAL);
+    root.addView(menu);
+    displayButton = button("", openDisplay);
+    startupButton = button("", () -> {
+      getPreferences(MODE_PRIVATE).edit().putBoolean(DisplayActivity.NATIVE_ONLY, !nativeOnly()).apply();
+      openDisplay.run();
+    });
     button("Wi-Fi", () -> open(new Intent(Settings.ACTION_WIFI_SETTINGS)));
     button("Home app", () -> open(new Intent(Settings.ACTION_HOME_SETTINGS)));
     button("Android settings", () -> open(new Intent(Settings.ACTION_SETTINGS)));
@@ -73,6 +83,13 @@ public final class RecoveryActivity extends Activity {
     super.onResume();
     // Android can retain separate tasks for the launcher icon and the Home alias.
     updateHomeButton();
+    boolean nativeOnly = nativeOnly();
+    displayButton.setText(nativeOnly ? "Open Coming soon" : "Open display");
+    startupButton.setText(nativeOnly ? "Switch to offline display" : "Switch to Coming soon");
+  }
+
+  private boolean nativeOnly() {
+    return getPreferences(MODE_PRIVATE).getBoolean(DisplayActivity.NATIVE_ONLY, false);
   }
 
   @Override
@@ -85,14 +102,15 @@ public final class RecoveryActivity extends Activity {
   private void launch(Intent intent) {
     if (intent.hasCategory(Intent.CATEGORY_HOME)) {
       // Give the operator a local escape even if the viewer hangs on every launch.
+      menu.setVisibility(View.GONE);
       pauseButton.setVisibility(View.VISIBLE);
-      menu.postDelayed(openDisplay, BOOT_WINDOW_MS);
+      pauseButton.postDelayed(openDisplay, BOOT_WINDOW_MS);
     } else if (intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
       openDisplay.run();
     }
   }
 
-  private Button addButton(String label) {
+  private Button addButton(LinearLayout parent, String label) {
     float density = getResources().getDisplayMetrics().density;
     Button button = new Button(this);
     button.setText(label);
@@ -100,12 +118,12 @@ public final class RecoveryActivity extends Activity {
     button.setAllCaps(false);
     // Keep all seven actions reachable even on a reduced-height display.
     int height = Math.min(Math.round(76 * density), getResources().getDisplayMetrics().heightPixels / 7);
-    menu.addView(button, Math.round(400 * density), height);
+    parent.addView(button, Math.round(400 * density), height);
     return button;
   }
 
   private Button button(String label, Runnable action) {
-    Button button = addButton(label);
+    Button button = addButton(menu, label);
     button.setOnClickListener(view -> {
       cancelStartup();
       action.run();
@@ -115,8 +133,9 @@ public final class RecoveryActivity extends Activity {
 
   private void cancelStartup() {
     if (pauseButton.getVisibility() == View.VISIBLE) {
-      menu.removeCallbacks(openDisplay);
+      pauseButton.removeCallbacks(openDisplay);
       pauseButton.setVisibility(View.GONE);
+      menu.setVisibility(View.VISIBLE);
     }
   }
 

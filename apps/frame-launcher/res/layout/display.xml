@@ -7,29 +7,46 @@
       android:id="@+id/viewer"
       android:layout_width="match_parent"
       android:layout_height="match_parent"
-      android:background="@drawable/dawn">
+      android:background="#171d27">
+    <!-- Never overlay native controls on the browser's navigation. -->
+    <FrameLayout
+        android:id="@+id/screen"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="60dp">
+      <TextView
+          android:id="@+id/title"
+          android:layout_width="match_parent"
+          android:layout_height="match_parent"
+          android:background="@drawable/dawn"
+          android:clickable="true"
+          android:gravity="center_horizontal"
+          android:letterSpacing="-0.045"
+          android:text="Coming soon"
+          android:textColor="#ffeed4" />
+    </FrameLayout>
     <TextView
-        android:id="@+id/title"
+        android:id="@+id/status"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:letterSpacing="-0.045"
-        android:text="Coming soon"
-        android:textColor="#ffeed4" />
+        android:layout_height="60dp"
+        android:layout_gravity="top|center_horizontal"
+        android:gravity="center"
+        android:textSize="16sp" />
     <Button
         android:id="@+id/maintenance"
         android:layout_width="wrap_content"
         android:layout_height="56dp"
         android:layout_gravity="top|end"
-        android:layout_margin="20dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginTop="2dp"
         android:text="Recovery"
         android:textAllCaps="false"
         android:contentDescription="Recovery: Open Frameo, Wi-Fi, Home app, Android settings" />
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
-        android:layout_marginTop="20dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginTop="2dp"
         android:layout_marginEnd="128dp"
         android:layout_marginBottom="12dp"
         android:orientation="vertical">

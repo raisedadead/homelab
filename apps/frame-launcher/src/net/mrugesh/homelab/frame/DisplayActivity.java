@@ -22,6 +22,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 
 public final class DisplayActivity extends Activity {
+  static final String NATIVE_ONLY = "nativeOnly";
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final Runnable deadline = this::refresh;
   private final BroadcastReceiver clockChanges = new BroadcastReceiver() {
@@ -32,18 +33,24 @@ public final class DisplayActivity extends Activity {
   };
   private View viewer;
   private DisplayControls controls;
+  private OfflineDisplay display;
+  private boolean resumed;
 
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        | WindowManager.LayoutParams.FLAG_SECURE);
     setContentView(R.layout.display);
 
     DisplayMetrics screen = getResources().getDisplayMetrics();
     TextView title = findViewById(R.id.title);
     title.setTextSize(TypedValue.COMPLEX_UNIT_PX,
         Math.min(screen.widthPixels * 0.06f, screen.heightPixels * 0.12f));
-    title.setTranslationY(screen.heightPixels * 0.29f);
+    title.setPadding(0, Math.round(screen.heightPixels * 0.29f), 0, 0);
+    if (!getIntent().getBooleanExtra(NATIVE_ONLY, false)) {
+      display = new OfflineDisplay(findViewById(R.id.screen), title, findViewById(R.id.status));
+    }
     findViewById(R.id.maintenance).setOnClickListener(view -> finish());
     viewer = findViewById(R.id.viewer);
     controls = new DisplayControls(this, this::refresh, this::applyBrightness);
@@ -56,11 +63,14 @@ public final class DisplayActivity extends Activity {
     filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
     filter.addAction(Intent.ACTION_DATE_CHANGED);
     registerReceiver(clockChanges, filter);
+    resumed = true;
     refresh();
   }
 
   @Override
   protected void onPause() {
+    resumed = false;
+    if (display != null) display.hide();
     unregisterReceiver(clockChanges);
     handler.removeCallbacks(deadline);
     controls.policy().endTouch(false, SystemClock.elapsedRealtime());
@@ -79,6 +89,10 @@ public final class DisplayActivity extends Activity {
     boolean asleep = controls.policy().light() == NightPolicy.Light.SLEEP;
     viewer.setVisibility(asleep ? View.INVISIBLE : View.VISIBLE);
     if (asleep) controls.close();
+    if (display != null && resumed) {
+      if (asleep) display.hide();
+      else display.show();
+    }
     controls.updateShortcut();
     applyBrightness();
   }

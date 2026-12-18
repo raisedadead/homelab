@@ -3,6 +3,18 @@
 set -eu
 cd "$(dirname "$0")"
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
+: "${FRAME_DISPLAY_HTML:?Set FRAME_DISPLAY_HTML to the absolute path of the fictional offline display}"
+case "$FRAME_DISPLAY_HTML" in
+  /*.html) ;;
+  *) echo 'Expected an absolute HTML path' >&2; exit 1 ;;
+esac
+if [ ! -f "$FRAME_DISPLAY_HTML" ] || [ -L "$FRAME_DISPLAY_HTML" ] ||
+    [ "$(wc -c < "$FRAME_DISPLAY_HTML")" -gt 4194304 ]; then
+  echo 'Expected a regular fictional display file up to 4 MiB' >&2
+  exit 1
+fi
+export TZ=UTC LC_ALL=C
+stamp=2000-01-01T00:00:00Z
 platform=$ANDROID_HOME/platforms/android-34/android.jar
 tools=$ANDROID_HOME/build-tools/34.0.0
 out=$PWD/out
@@ -10,16 +22,26 @@ mkdir -p "$out"
 work=$(mktemp -d "$out/.build.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 
+# Package only this document. Never point aapt2 at a directory of dashboard exports.
+mkdir "$work/assets"
+page=$work/assets/display.html
+cp "$FRAME_DISPLAY_HTML" "$page"
+if ! grep -Fxq '<!-- frame-fictional-v1 -->' "$page" ||
+    ! grep -Eq "script-src 'sha(256|384|512)-" "$page"; then
+  echo 'Not a fictional offline display with a script hash policy' >&2
+  exit 1
+fi
+
 "$tools/aapt2" compile --dir res -o "$work/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml \
-  --java "$work/generated" -o "$work/app.apk" "$work/resources.zip"
+  -A "$work/assets" --java "$work/generated" -o "$work/app.apk" "$work/resources.zip"
 
 package=net/mrugesh/homelab/frame
 javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$platform:$tools/core-lambda-stubs.jar" \
   -d "$work/classes" src/"$package"/*.java "$work/generated/$package/R.java"
-jar --create --file "$work/classes.jar" -C "$work/classes" .
+jar --create --file "$work/classes.jar" --date="$stamp" -C "$work/classes" .
 "$tools/d8" --release --min-api 27 --lib "$platform" --output "$work" "$work/classes.jar"
-jar --update --file "$work/app.apk" --no-manifest -C "$work" classes.dex
+jar --update --file "$work/app.apk" --date="$stamp" --no-manifest -C "$work" classes.dex
 "$tools/zipalign" 4 "$work/app.apk" "$work/aligned.apk"
 mv "$work/aligned.apk" "$out/frame-unsigned.apk"
 echo 'Built out/frame-unsigned.apk'
