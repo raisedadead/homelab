@@ -78,10 +78,12 @@ def _host_clock(marker=Path('/run/systemd/timesync/synchronized')):
     # Read-only host tmpfs: timesyncd must have synchronized this boot. Holdover
     # during WAN loss is allowed; clock_ok still detects subsequent wall steps.
     info = marker.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_uid == os.geteuid()
+            or str(info.st_uid) != os.environ.get('TIMESYNC_UID')):
+        return False
     now = time.time()
-    boot = now - float(Path('/proc/uptime').read_text().split()[0])
-    return (stat.S_ISREG(info.st_mode) and info.st_uid != os.geteuid()
-            and not info.st_mode & 0o022 and boot - 1 <= info.st_mtime <= now)
+    boot = int(now - float(Path('/proc/uptime').read_text().split()[0]))
+    return 0 < boot <= info.st_mtime <= now and info.st_mtime >= 1735689600
 
 
 class Gateway:

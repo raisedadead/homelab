@@ -78,10 +78,12 @@ def main():
 
         run.extend(['-v', f'{volume()}:/state'])
         # A macOS bind mount can map files to the container user. Use a separate
-        # root-owned volume to model the host's read-only timesyncd marker.
+        # volume with a fictional non-root timesyncd owner, read-only to the gateway.
         clock = f'{volume()}:/run/systemd/timesync'
+        run.extend(['-e', 'TIMESYNC_UID=4242'])
         subprocess.run([*run, '-v', clock, '--cap-add=CHOWN', BASE, '-c',
-                        ('import os, pathlib; pathlib.Path("/run/systemd/timesync/synchronized").touch(); '
+                        ('import os, pathlib; marker = pathlib.Path("/run/systemd/timesync/synchronized"); '
+                         'marker.touch(mode=0o644); os.chown(marker, int(os.environ["TIMESYNC_UID"]), -1); '
                          'os.chmod("/state", 0o700); os.chown("/state", 10001, 10001)')], check=True)
         run.extend(['-v', f'{clock}:ro', '-i'])
         for directory in ('/run/lan', '/private'):

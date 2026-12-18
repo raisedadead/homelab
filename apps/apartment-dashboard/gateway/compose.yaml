@@ -11,6 +11,8 @@ services:
     restart: unless-stopped
     # Only the private display socket and the host's fixed HA relay are reachable.
     network_mode: none
+    environment:
+      TIMESYNC_UID: ${TIMESYNC_UID:?verified host systemd-timesyncd marker UID}
     command:
       - --origin
       - ${DISPLAY_ORIGIN:?exact HTTPS origin}

@@ -128,12 +128,44 @@ class SocketTest(unittest.IsolatedAsyncioTestCase):
 
     def test_this_boot_time_sync_and_holdover(self):
         marker = self.work / 'synchronized'
+        now = 1800000000
         marker.touch(mode=0o644)
-        with (patch('os.geteuid', return_value=marker.stat().st_uid + 1),
-              patch('time.time', return_value=20000), patch.object(Path, 'read_text', return_value='10000.0 0')):
-            for timestamp, ok in ((9000, False), (10100, True), (20001, False)):
-                os.utime(marker, (timestamp, timestamp))
+        owner = marker.stat().st_uid
+        with (patch.dict(os.environ, TIMESYNC_UID=str(owner)), patch('os.geteuid', return_value=owner + 1),
+              patch('time.time', return_value=now), patch.object(Path, 'read_text', return_value='10000.0 0')):
+            for age, ok in ((10001, False), (-1, False), (9900, True)):
+                os.utime(marker, (now - age, now - age))
                 self.assertEqual(_host_clock(marker), ok)
+            with patch('os.geteuid', return_value=owner):
+                self.assertFalse(_host_clock(marker))
+            for mode in (0o664, 0o646):
+                marker.chmod(mode)
+                self.assertFalse(_host_clock(marker))
+            marker.chmod(0o644)
+            link = self.work / 'link'
+            link.symlink_to(marker)
+            self.assertFalse(_host_clock(link))
             marker.unlink()
             with self.assertRaises(FileNotFoundError):
                 _host_clock(marker)
+
+    def test_only_pinned_clock_owner(self):
+        now = 1800000000
+        with (patch.dict(os.environ), patch('os.geteuid', return_value=10001),
+              patch('time.time', return_value=now), patch.object(Path, 'read_text', return_value='10000.0 0'),
+              patch.object(Path, 'lstat') as marker):
+            marker.return_value.st_mode = stat.S_IFREG | 0o644
+            marker.return_value.st_mtime = now
+            for owner, pin, wrong in ((0, '0', '4242'), (4242, '4242', '0')):
+                marker.return_value.st_uid = owner
+                os.environ.pop('TIMESYNC_UID', None)
+                self.assertFalse(_host_clock())
+                for invalid in ('', '00', '+4242', '4242 ', '123', wrong):
+                    with self.subTest(owner=owner, pin=invalid):
+                        os.environ['TIMESYNC_UID'] = invalid
+                        self.assertFalse(_host_clock())
+                os.environ['TIMESYNC_UID'] = pin
+                self.assertTrue(_host_clock())
+            with patch('time.time', return_value=20000):
+                marker.return_value.st_mtime = 19900
+                self.assertFalse(_host_clock())

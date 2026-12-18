@@ -78,7 +78,7 @@ def run(lab, image, files):
                'services': {'edge': proxy, 'display': viewer, 'fixture': fixture, 'client': client, 'setup': setup}}
     config = lab / 'compose.json'
     config.write_text(json.dumps(compose))
-    env = {**os.environ, 'LAB': str(lab), 'DISPLAY_IMAGE_SHA256': image.removeprefix('sha256:'),
+    env = {**os.environ, 'LAB': str(lab), 'TIMESYNC_UID': '0', 'DISPLAY_IMAGE_SHA256': image.removeprefix('sha256:'),
            'DISPLAY_ORIGIN': f'https://{HOST}', 'DISPLAY_REVISION': revision}
 
     def invoke(*args, data=None):

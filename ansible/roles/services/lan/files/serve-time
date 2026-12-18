@@ -3,7 +3,22 @@
 # The container may serve the host clock but must never set it.
 set -eu
 marker=/run/systemd/timesync/synchronized
-if [ ! -f "$marker" ] || [ "$(stat -c %u "$marker")" != 0 ] || [ "$(date +%s)" -lt 1735689600 ]; then
+trusted_clock() {
+    # One lstat snapshot; %u is canonical decimal, %f includes the file type.
+    metadata=$(stat -c '%u %f %Y' "$marker" 2>/dev/null) || return 1
+    read -r owner mode modified <<EOF
+$metadata
+EOF
+    [ "$owner" = "${TIMESYNC_UID:-}" ] || return 1
+    # Regular file only, with neither group nor other write permission.
+    [ "$((0x$mode & 0170022))" -eq "$((0100000))" ] || return 1
+    boot=$(awk '$1 == "btime" {print $2; exit}' /proc/stat) || return 1
+    now=$(date +%s) || return 1
+    [ "$boot" -gt 0 ] && [ "$modified" -ge 1735689600 ] &&
+        [ "$modified" -ge "$boot" ] && [ "$modified" -le "$now" ]
+}
+
+if ! trusted_clock; then
     echo 'Waiting for a trusted host clock' >&2
     exit 1
 fi
