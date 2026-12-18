@@ -147,15 +147,27 @@ def _index(items):
     return result
 
 
+ROOM_ICONS = {'bed', 'dining', 'sofa', 'desk', 'diya', 'room'}
+LIGHT_ICONS = {'floorLamp', 'bedside', 'ceiling', 'wall', 'panelLight', 'bulb'}
+
+
+def _icon(item, *, room):
+    if 'icon' not in item:
+        return ()
+    choices = ROOM_ICONS if room else {'speaker'} if item.get('audio') else LIGHT_ICONS
+    _require(isinstance(item['icon'], str) and item['icon'] in choices, 'Invalid display icon')
+    return ('icon',)
+
+
 def _roster(data, mode):
     _require(type(data['version']) is int and data['version'] == 1 and mode in ('live', 'preview'))
     rooms, devices = _index(data['rooms']), _index(data['devices'])
     _require(rooms and devices, 'Empty roster')
     for room in rooms.values():
-        _fields(room, 'id', 'name')
+        _fields(room, 'id', 'name', *_icon(room, room=True))
         _name(room['name'])
     for key, device in devices.items():
-        _fields(device, 'id', 'room', 'name', 'audio')
+        _fields(device, 'id', 'room', 'name', 'audio', *_icon(device, room=False))
         _name(device['name'])
         _require(_key(device['room']) in rooms and type(device['audio']) is bool)
         _require(bool(HA_KEY.fullmatch(key)) == (mode == 'live'), 'Incorrect device identity type')
@@ -165,11 +177,13 @@ def _roster(data, mode):
 def _ordered(items, preferences):
     order = _index(preferences)
     for item in order.values():
-        _require(item.keys() <= {'id', 'name'})
+        _require(item.keys() <= {'id', 'name', 'icon'})
         if 'name' in item:
             _name(item['name'])
     # A retired id never transfers its alias or position to the replacement.
     result = [items[key] | item for key, item in order.items() if key in items]
+    for entry in result:
+        _icon(entry, room='audio' not in entry)
     result.extend(item for key, item in items.items() if key not in order)
     return result
 

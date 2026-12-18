@@ -95,6 +95,19 @@ class DisplayPackageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_package(self.source, PLAN, self.prefs, self.root / 'rejected')
 
+    def test_presentation_icons_follow_identity_and_cannot_reclassify_devices(self):
+        self.prefs.update(rooms=[{'id': 'b', 'name': 'Studio space', 'icon': 'desk'}],
+                          devices=[{'id': 'disc', 'icon': 'wall'}])
+        build_package(self.source, PLAN, self.prefs, self.output)
+        roster, _ = load_package(self.output)
+        self.assertEqual(roster['rooms'][0], self.prefs['rooms'][0])
+        self.assertEqual(roster['devices'][0]['icon'], 'wall')
+        self.assertNotIn('icon', roster['devices'][1])
+        for key, icon in [('radio', 'bulb'), ('disc', 'speaker'), ('arc', 'bed'), ('arc', '<svg>')]:
+            self.prefs['devices'] = [{'id': key, 'icon': icon}]
+            with self.assertRaises(ValueError):
+                build_package(self.source, PLAN, self.prefs, self.root / 'invalid')
+
     def test_invalid_ambiguous_and_removed_marks_keep_list_entries(self):
         for index, mark in enumerate([{'id': 'arc', 'x': 0.3, 'y': 0.4},
                                       {'id': 'disc', 'x': 0.1, 'y': 0.7}]):

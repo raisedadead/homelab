@@ -75,6 +75,8 @@ def fixture():
     for _ in FictionalHA.events[1:]:
         frames.append(json.dumps(next(stream)[1]))
     devices = [{k: d[k] for k in ('id', 'room', 'name', 'audio')} for d in roster.devices]
+    for device, icon in zip(devices, ['floorLamp', 'ceiling', 'speaker', 'panelLight', 'wall', 'bulb'], strict=True):
+        device['icon'] = icon
     # Radio and path lights deliberately have no marker.
     pins = [{'id': devices[i]['id'], 'x': x, 'y': y}
             for i, x, y in [(0, .17, .28), (1, .36, .74), (3, .76, .25), (4, .74, .76)]]
@@ -89,8 +91,10 @@ def fixture():
         devices[3]['room']: region(426, 31, 769, 238),
         devices[4]['room']: region(426, 250, 769, 469),
     }
+    icons = {devices[0]['room']: 'sofa', devices[3]['room']: 'desk'}
     return json.dumps({
-        'version': 1, 'rooms': [{'id': key, 'name': name} for key, name in roster.room_names.items()],
+        'version': 1, 'rooms': [{'id': key, 'name': name, 'icon': icons.get(key, 'room')}
+                                for key, name in roster.room_names.items()],
         'devices': devices, 'plan': {'pins': pins, 'layers': {'regions': regions, 'spill': {}}},
     }), frames
 

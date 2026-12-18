@@ -1,5 +1,7 @@
 const key = /^[A-Za-z0-9_-]{1,64}$/;
 const coordinate = value => Number.isFinite(value) && value >= 0 && value <= 1;
+const roomIcons = new Set(['room', 'bed', 'desk', 'sofa', 'diya', 'dining']);
+const lightIcons = new Set(['bulb', 'floorLamp', 'bedside', 'wall', 'ceiling', 'panelLight']);
 const named = item => typeof item?.id === 'string' && key.test(item.id) &&
   typeof item.name === 'string' && item.name.trim().length > 0;
 
@@ -9,14 +11,16 @@ export function parseRoster(value) {
       !Array.isArray(value.devices) || !value.devices.length) return null;
   const rooms = new Set();
   for (const room of value.rooms) {
-    if (!named(room) || rooms.has(room.id)) return null;
+    if (!named(room) || rooms.has(room.id) || (room.icon !== undefined && !roomIcons.has(room.icon))) return null;
     rooms.add(room.id);
   }
   const devices = new Map();
   for (const item of value.devices) {
     if (!named(item) || devices.has(item.id) || !rooms.has(item.room) || typeof item.audio !== 'boolean') return null;
-    const { id, name, room, audio } = item;
-    devices.set(id, { id, name, room, audio, availability: 'unknown', on: null, level: null,
+    const { id, name, room, audio, icon } = item;
+
+    if (icon !== undefined && !(audio ? icon === 'speaker' : lightIcons.has(icon))) return null;
+    devices.set(id, { id, name, room, audio, icon, availability: 'unknown', on: null, level: null,
       playback: null, muted: null, kelvin: null, color: null });
   }
   const pins = new Map();
