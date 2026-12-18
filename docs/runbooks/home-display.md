@@ -36,9 +36,11 @@ Use the same `HASS_TOKEN=… op run … -- scripts/home-dashboard` command above
 
 | Arguments | Purpose |
 |---|---|
-| `status` | Read the revision and counts without names or IDs |
+| `preview` | Show whether the seed would create a dashboard or keep the saved one. |
+| `status` | Read the revision and counts without names or IDs. Generated sections don't count as saved cards. |
 | `show \| jq '[.views[].sections[].cards[].type]'` | Pipe private JSON directly to a local filter. Only print the result you need. |
-| `edit <revision> '.views[0].max_columns = 2'` | Apply a reviewed jq expression in memory to that revision. This example sets the column limit. |
+| `diff <revision> --view now '.max_columns = 2'` | Preview a change by view path, not tab position. Review the fields and candidate revision. |
+| `edit <revision> --view now '.max_columns = 2' --approve <candidate>` | After a verified snapshot and approval, apply only the reviewed result. |
 
 Read the current layout first. Have only one editor: the CLI rejects stale revisions and checks again before saving, but HA has no atomic compare-and-swap. It reads the result back. If creation stops after the sidebar entry appears, inspect the entry in the UI before removing an empty entry or adding cards. Never delete a populated dashboard to rerun the seed.
 
@@ -72,11 +74,21 @@ After a power cycle, check the address again. The Wi-Fi MAC can change, so a rou
 
 ### Offline launcher trial
 
-With JDK 17, `ANDROID_HOME` pointing to an Android SDK with platform 34 and Build Tools 34.0.0, run `apps/frame-launcher/build`. This produces `apps/frame-launcher/out/frame-unsigned.apk`. It does not sign, install or select a Home app. Keep signing keys outside the checkout.
+With JDK 17, `ANDROID_HOME` pointing to Android SDK platform 34 and Build Tools 34.0.0, and the [display dependencies](../../apps/apartment-dashboard/README.md), build an unsigned trial from the repo root:
 
-For the first installation only, create the signing identity with `scripts/home-frame-sign init`. Never recreate it for an update. After each build, `scripts/home-frame-sign sign` reads the same identity from 1Password and writes `apps/frame-launcher/out/frame.apk`. Signing does not install the app.
+```sh
+trial=$(mktemp -d)
+(cd apps/apartment-dashboard && .venv/bin/python -m scripts.display_offline --fictional "$trial/display.html") &&
+  FRAME_DISPLAY_HTML="$trial/display.html" apps/frame-launcher/build
+```
 
-The app shows **Coming soon** without network access. The top-right button returns to recovery. Choosing **Open Frameo** opens the stock app once; it does not change the default.
+This produces `apps/frame-launcher/out/frame-unsigned.apk`. Only use the fictional page. Check the digest and permissions before requesting signing approval. Installation requires separate approval. Keep signing keys outside the checkout.
+
+For the first installation only, create the signing identity with `scripts/home-frame-sign init`. Never recreate it for an update. Run `scripts/home-frame-sign check-digest UNSIGNED_APK REVIEWED_SHA256` using the exact hash from review, not a hash computed at signing time. This doesn't access the vault.
+
+Only after approval, replace `check-digest` with `sign`. This reads the same identity from 1Password and writes a new `out/frame-<unsigned-sha256>.apk` without replacing the recovery copy. Record the **signed** digest for installation review. Signing does not install the app.
+
+The installed launcher shows **Coming soon**. The 0.6 trial bundles a read-only display with fictional readings and no network permission. The top-right button returns to recovery. **Switch to Coming soon** keeps the native screen on subsequent launches; **Switch to offline display** reverses it. This is not an APK downgrade. **Open Frameo** opens the stock app once without changing the default.
 
 In launcher builds from 0.5, **Brightness** adjusts the screen independently of the lights. The slider and **Use system brightness** are saved on the frame. **Auto** dims from 22:00 to 07:00 by default and blanks the screen after 90 seconds of inactivity during those hours. Adjust the times or turn quiet hours off locally. **Normal** and **Dim** override the schedule until you select **Auto** again. **Sleep** shows black at minimum brightness; it does not power off the LCD. Tap once to wake dimly, then use **Recovery** for the original menu.
 

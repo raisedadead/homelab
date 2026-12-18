@@ -3,6 +3,7 @@
 
 import base64
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -115,19 +116,31 @@ def init():
     print("Frame signing identity created and verified in 1Password.")
 
 
-def sign():
-    source = OUT / "frame-unsigned.apk"
-    if source.resolve(strict=True) != source or not source.is_file():
-        sys.exit("Expected the local unsigned frame build, not a link or special file.")
+def candidate(source, expected):
+    source = source.absolute()
+    if (source.name != "frame-unsigned.apk" or not source.is_relative_to(OUT)
+            or source.resolve(strict=True) != source or not source.is_file()):
+        sys.exit("Expected a local frame-unsigned.apk inside the launcher output directory.")
+    # Hash the very bytes we send to the SDK, before requesting any vault access.
     apk = source.read_bytes()
+    if not apk or hashlib.sha256(apk).hexdigest() != expected:
+        sys.exit("Unsigned APK differs from the reviewed SHA-256. No key requested.")
+    return apk
+
+
+def sign(apk, digest):
+    destination = OUT / f"frame-{digest}.apk"
+    if os.path.lexists(destination):
+        sys.exit("This build already has a signing output. Verify it before proceeding.")
     store, password = identity()
     data = b"".join((apk, store, password.encode(), b"\n"))
     signed = sdk(SIGN, data, len(apk), len(store))
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         result = Path(work) / "frame.apk"
         result.write_bytes(signed)
-        result.replace(OUT / "frame.apk")
-    print("Signed and verified apps/frame-launcher/out/frame.apk")
+        os.link(result, destination)  # Atomic, never replace another build or the rollback copy.
+    print(f"Signed and verified apps/frame-launcher/out/{destination.name}")
+    print(f"Signed SHA-256: {hashlib.sha256(signed).hexdigest()}")
 
 
 if __name__ == "__main__":
@@ -135,9 +148,13 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["init"]:
             init()
-        elif sys.argv[1:] == ["sign"]:
-            sign()
+        elif len(sys.argv) == 4 and sys.argv[1] in ("check-digest", "sign"):
+            apk = candidate(Path(sys.argv[2]), sys.argv[3])
+            if sys.argv[1] == "sign":
+                sign(apk, sys.argv[3])
+            else:
+                print("Unsigned APK digest matches. No signing or key access.")
         else:
-            sys.exit("Usage: home-frame-sign init | sign")
+            sys.exit("Usage: home-frame-sign init | {check-digest,sign} UNSIGNED_APK REVIEWED_SHA256")
     except (OSError, sp.CalledProcessError, ValueError, KeyError, TypeError):
         sys.exit("Frame signing failed. Check 1Password access, the SDK and the launcher build.")

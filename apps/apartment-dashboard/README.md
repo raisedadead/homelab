@@ -8,6 +8,28 @@ With the local dependencies below installed, run `make display-preview` in this 
 
 For an optional protocol check, `tests/ha-container` uses the locally cached `homeassistant/home-assistant:2026.12.2` image. It runs Home Assistant with temporary storage, invented lights, no external network and no published ports. It checks the subscription API, not sidebar embedding or the physical frame.
 
+### Rehearse a release
+
+Run these separately with local Docker, the cached image above and the project dependencies. No live account or frame is required.
+
+| Command | What it checks |
+|---|---|
+| `node tests/gateway.mjs` | Temporary TLS, one-time pairing, read-only updates from isolated HA, revocation and a sandboxed iframe on a second loopback origin. Requires OpenSSL. Not a live HA sidebar. |
+| `.venv/bin/python -B tests/persistence` | Native dashboard save, reviewed CLI edit, restart, local role tasks and encrypted restore. Uses the Ansible virtualenv, jq, age and fictional Homebridge files. No bridge starts. |
+| `.venv/bin/python -m scripts.display_offline --fictional /tmp/display.html` | Build a new, standalone simulated page with Bun. No server. The [unsigned launcher](../../docs/runbooks/home-display.md#offline-launcher-trial) uses this page. |
+
+Keep private inputs in an owner-only directory on encrypted storage outside Git. `.venv/bin/python -m scripts.display_package init SOURCE PREFERENCES` creates preferences once. Use `build SOURCE PLAN PREFERENCES NEW_DIRECTORY` instead of `init` for each revision. Preserve source, art and preferences separately in an encrypted backup. Never overwrite them to update the app. `status NEW_DIRECTORY` reports counts and the revision.
+
+A preview package has simulated readings and cannot be used by the gateway. Use `.venv/bin/python -m scripts.display_offline --preview-package NEW_DIRECTORY NEW_FILE` for private offline review. Never serve, share or install that file.
+
+### Protected read-only viewer
+
+The gateway is separate from `make display-preview`. It needs a verified registry allowlist, a private TLS key and certificate, synchronized time on Linux and a dedicated non-admin HA token file. Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. It binds loopback by default. Never forward it to the internet. Use different same-site HTTPS hosts for the viewer and HA. Framing is disabled unless `--parent` names the exact HA origin.
+
+After approved startup, run `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS` locally on the gateway. Choose a different opaque viewer name for each browser. Open the display directly and enter the five-minute code once. A separate HA Webpage dashboard can then point to the same URL with sandboxing enabled. If cookies are blocked, use the direct URL. Keep the native Home dashboard for editing and fallback.
+
+Use `status` or `revoke VIEWER` in place of `issue …`. Changing the roster, drawing or origins also requires pairing again. In the browser console, `displayHealth()` shows the client version, visible page, connection and seconds since the last snapshot. This is not proof that a physical screen is lit.
+
 ## Run on macOS
 
 Use Python 3.13 via uv, Node 26 with npm, GNU Make and Google Chrome. To test with another installed Chromium browser, set `CHROMIUM_EXECUTABLE` to its executable path. From the repository root:
@@ -42,7 +64,7 @@ Use **More** (•••) for appearance. Tap the color circle next to brightness
 | Mesh optimization and validation | `scripts/asset.mjs` | `make assets` |
 | Entity actions, lighting presets and zone | `config/bindings.yaml`, `scripts/card.py` | `make dashboard` |
 | Local controls and themes | `preview/` | `make test` |
-| Read-only browser and fictional feed | `display/`, `scripts/display_preview.py` | `node tests/read-only.mjs` and `.venv/bin/python -m unittest discover -s tests -p test_display_preview.py` |
+| Read-only browser and feed | `display/`, `shared/`, `scripts/display_*.py` | `node tests/read-only.mjs` and `.venv/bin/python -m unittest discover -s tests -p 'test_display_*.py'` |
 
 `make build` runs all stages, including Playwright in installed Chrome. Inspect `output/preview/` for screenshots and the dimensioned plan, `output/validation.json` for hashes and checks, and `output/khronos.json` for glTF diagnostics. Desktop results are not Frameo performance measurements.
 
