@@ -56,7 +56,20 @@ The first command pairs a client through Caddy to a [network-isolated gateway](g
 
 The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMESYNC_UID` to its verified numeric owner on the target host, not a value copied from the lab. Missing or untrusted markers block startup.
 
-### Stage and roll back the viewer
+### Release the LAN gateway
+
+Use the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) for the production container. It is separate from the direct TLS service below. No release runs during a normal site deployment.
+
+With the same cached inputs as above, run these from the repository root:
+
+```sh
+ansible/.venv/bin/python -B ansible/tests/lan/gateway_plan.py
+ansible/.venv/bin/python -B ansible/tests/lan/gateway_rollout.py "$WHEEL"
+```
+
+The first runs Ansible against a disposable container and rejects stale approvals before reading credentials. The second uses temporary Docker volumes and a fictional HA peer to check the Compose switch, an unhealthy candidate, automatic recovery, a second image, rollback with the peer stopped and recovery of a stopped container. Neither exercises GHCR, real credentials, live host mounts or your network.
+
+### Stage and roll back the direct TLS viewer
 
 Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
 

@@ -147,6 +147,50 @@ The SSH stream goes directly into age. Only verified ciphertext is published und
 
 These are on-demand live config copies, not a scheduled backup or a transaction across services. They exclude recorder history, logs, old backups and installed plugin dependencies. They do not cover Frameo photos, Apple Home automations or loss of the Mac. Keep normal recovery backups too.
 
+## Release the LAN gateway
+
+This releases the read-only gateway, not Home Assistant, the frame or your household configuration. A normal site deployment never runs it.
+
+### Set up the publisher once
+
+1. Use a **private, non-fork mirror** with a protected `main` branch. Mirror reviewed code without changing its commit SHA. Never give the public repository or its workflows access to the private package.
+2. Bootstrap `ghcr.io/OWNER/apartment-gateway` with a harmless tagged image, not a household image. Keep it private and link it only to the private mirror. Turn off inherited permissions. Grant the mirror Actions write access; grant the pull account read access only. Check [package access](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility) and verify an unrelated account cannot pull. Anonymous denial alone does not prove the access list is correct.
+3. Set the mirror repository variable `GATEWAY_PUBLISHER` to its exact `owner/repo`. Restrict the `gateway-release` environment to `main`, with reviewer approval where available. For Enterprise Cloud private attestations, set `GATEWAY_SIGNED_PROVENANCE=true` and require `signed: true` below. Without that feature, the controller verifies the authenticated Actions run and artifact digest, **not a cryptographic signature**.
+4. In [1Password](../reference/secrets.md#secrets), set `evidence` to a fine-grained token for this mirror only, with Actions and Contents read (also Attestations read for signed builds). Set `username` and `credential` to the pull account and a classic token scoped to `read:packages`. Only the Mac uses these. The Pi receives a temporary pull bearer for this package. No deploy credentials belong in Actions.
+
+### Publish and select a build
+
+Review the exact commit, then set the environment variable `GATEWAY_APPROVED_SHA` in GitHub's `gateway-release` environment to that commit. Dispatch **Gateway release** on `main` with a numeric version such as `1.2.3`. Clear the approval variable afterward. The workflow builds on ARM64, runs a networkless smoke check, scans the image, checks package access and publishes one manifest. Use only a successful first attempt and its `gateway-evidence` artifact. Review the SPDX inventory and keep the release record. A tag is not a deployment identifier.
+
+Keep the target selection in a private file outside Git. Set `gateway_operation: deploy`, `gateway_origin` to the exact HTTPS origin, `gateway_revision` to the verified private package digest, and `gateway_timesync_uid` to the numeric owner of the synchronized clock marker. Set `gateway_build` to a mapping with:
+
+| Field | Value |
+| --- | --- |
+| `publisher` | Private `owner/repo`, lowercase |
+| `run` | Numeric workflow run ID |
+| `source` | Reviewed 40-character commit, still at the head of protected `main` |
+| `image` | Entire `ghcr.io/owner/apartment-gateway@sha256:…` reference from `release.json` |
+| `signed` | Boolean enforcing the private attestation policy above |
+
+### Plan, switch or recover
+
+Use an approved, backed-up host with a verified SSH key and Docker Compose. Provision the [private mounts](../../apps/apartment-dashboard/gateway/compose.yaml) and [HA relay](../../apps/apartment-dashboard/gateway/display-ha.socket) separately. `/var/lib/display` and `packages/` must be root-owned and not writable by others. The service user (UID 10001) owns `state/`, `packages/<revision>/` and `/run/lan` (0700), and `token` (0400). Keep both package revisions. Arrange for the runtime directories, relay and clock marker to be available after reboot. This play does not provision DNS, TLS, the proxy or HA.
+
+From the repository root, set `TARGET` to the inventory alias and `SELECTION` to the absolute private file path. Planning checks the target by SSH and stages a temporary copy of the Compose definition, without pulling, reading secrets or switching services.
+
+```sh
+export ANSIBLE_CONFIG="$PWD/ansible/ansible.cfg"
+gateway() {
+  ansible/.venv/bin/ansible-playbook -i ansible/inventories/arpigesh/hosts.yml \
+    ansible/playbooks/display-gateway.yml --limit "${TARGET:?}" -e "@${SELECTION:?}" "$@"
+}
+gateway
+```
+
+Record the plan's Compose hash with the selection. After approval only, run `gateway -e "gateway_approve=${APPROVAL:?}"` with that exact plan digest. Do not save approval in the selection. The gateway briefly restarts. A new build must deny anonymous reads, pair a temporary viewer, reject replay, receive an HA snapshot and revoke the viewer. A failed switch attempts to restore the previous service, or stops the failed first installation. If recovery fails, inspect the host before retrying.
+
+For offline rollback, select the **previous** saved file, change `gateway_operation` to `rollback` and set `gateway_compose_sha256` to its recorded Compose hash. Plan and approve again. No GitHub, vault or live feed is needed. Do not prune retained images or restore an old viewer database. Changes to the package or origin require pairing again, even after rollback.
+
 ## Restore a snapshot
 
 Use a trusted, verified snapshot. This procedure stages the data separately; it does not overwrite a running installation. Set `file` to the encrypted archive on the Mac. With `scripts/home-snapshot verify "$file"` successful, run:
