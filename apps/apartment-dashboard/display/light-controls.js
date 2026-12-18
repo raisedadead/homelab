@@ -1,9 +1,9 @@
 import { icon } from '../shared/ui.js';
 import { element, label } from './pages.js';
+import { tone } from './tones.js';
 
 const palette = [
-  ['Coral', '#ff705e'], ['Apricot', '#ffac69'], ['Honey', '#ffdf78'], ['Mint', '#7ce2a5'],
-  ['Lagoon', '#4fd8d9'], ['Sky', '#6da6ff'], ['Lavender', '#b099ff'], ['Rose', '#ff89b3'],
+  '#ff705e', '#ffac69', '#ffdf78', '#7ce2a5', '#4fd8d9', '#6da6ff', '#b099ff', '#ff89b3',
 ];
 
 function rgb(color) {
@@ -40,10 +40,7 @@ function powerButton(device, name, controls) {
       lock(power, available, pending);
       if (device.on == null) power.removeAttribute('aria-pressed');
       else power.setAttribute('aria-pressed', device.on);
-      if (power.getAttribute('aria-busy') !== String(pending)) {
-        power.setAttribute('aria-busy', pending);
-        power.innerHTML = icon(pending ? 'more' : 'power');
-      }
+      power.setAttribute('aria-busy', pending);
     },
   };
 }
@@ -65,20 +62,40 @@ function setting(parent, device, controls, key, title, min, max, compact = false
     caption.className = 'visually-hidden';
     field.innerHTML = icon('sun');
     field.append(caption, input, value);
-  } else field.append(caption, value, input);
+  } else {
+    field.append(caption, value, input);
+
+    if (color) {
+      value.id = 'light-colour-name';
+      input.setAttribute('aria-describedby', value.id);
+    } else if (key === 'kelvin') {
+      field.append(element('span', 'light-warm', 'Warm'), element('span', 'light-cool', 'Cool'));
+    }
+  }
   parent.append(field);
 
-  function show(reading) {
-    const text = reading == null ? '—' : color ? reading : key === 'kelvin' ? `${reading} K` : `${Math.round(reading)}%`;
+  const brightness = key === 'brightness';
+
+  function show(reading, source) {
+    let text;
+
+    if (reading == null) text = brightness ? '—' : '';
+    else if (brightness) text = `${Math.round(reading)}%`;
+    else text = tone(source ?? (color ? { color: reading } : { kelvin: reading }));
     label(value, text);
-    if (!color) input.setAttribute('aria-valuetext', reading == null ? 'Not set' : text);
-    if (key === 'brightness') input.style.setProperty('--fill', `${(input.valueAsNumber - min) / (max - min) * 100}%`);
+
+    if (!color) {
+      const precise = reading == null ? 'Not set' : brightness ? text : `${text}, ${reading} kelvin`;
+      input.setAttribute('aria-valuetext', precise);
+    }
+
+    if (brightness) input.style.setProperty('--fill', `${(input.valueAsNumber - min) / (max - min) * 100}%`);
   }
 
   function restore() {
     const reading = key === 'brightness' ? device.level : color ? (device.kelvin ? null : device.color) : device.kelvin;
     input.value = reading ?? (color ? device.color || '#ffffff' : key === 'kelvin' ? 4000 : min);
-    show(reading);
+    show(reading, device);
   }
 
   // Input previews stay local. Only a native commit (release, keyboard step,
@@ -115,7 +132,9 @@ function setting(parent, device, controls, key, title, min, max, compact = false
 function colors(parent, device, controls) {
   const updatePicker = setting(parent, device, controls, 'rgb', 'Colour');
   const choices = element('div', 'light-palette');
-  const swatches = palette.map(([name, color]) => {
+
+  const swatches = palette.map(color => {
+    const name = tone({ color });
     const swatch = button('light-swatch', name, () => {
       if (controls.available(device)) controls.send(device, { rgb: rgb(color) });
     });
@@ -165,34 +184,48 @@ export function lightControls(controls) {
     room(panel, heading) {
       const header = element('div', 'light-header');
       let selected, lights, turnOn;
-      const power = button('light-room', 'Room lights', () => controls.room(lights, turnOn));
+
+      const power = button('light-room', 'Room lights', () => {
+        const targets = lights.filter(controls.available);
+
+        if (targets.length >= 2) controls.room(targets, turnOn);
+      });
       power.dataset.roomPower = '';
-      power.innerHTML = icon('power');
-      const action = element('span', '');
-      power.append(action);
       panel.insertBefore(header, heading);
       header.append(heading, power);
       return group => {
         if (group !== selected) {
           selected = group;
-          lights = group.items.map(item => item.device).filter(device => controls.capabilities(device));
-          power.hidden = !lights.length;
+          lights = [];
+
+          for (const { device } of group.items) {
+            if (device.room !== group.items[0].device.room) {
+              lights.length = 0;
+              break;
+            }
+
+            if (controls.capabilities(device)) lights.push(device);
+          }
         }
-        if (!lights.length) return;
-        let available = false, pending = false;
+
+        let count = 0, pending = false;
         turnOn = true;
         for (const device of lights) {
           if (controls.pending(device)) pending = true;
-          else if (controls.available(device)) {
-            available = true;
-            if (device.on) turnOn = false;
-          }
+          else if (!controls.available(device)) continue;
+          count++;
+
+          if (device.on) turnOn = false;
         }
-        const text = pending ? 'Updating' : !available ? 'Power' : turnOn ? 'All on' : 'All off';
-        label(action, text);
-        power.setAttribute('aria-label', `${text}, ${group.name} lights`);
+
+        power.hidden = count < 2;
+        lock(power, !power.hidden, pending);
+
+        if (power.hidden) return;
+        const text = pending ? 'Updating lights' : turnOn ? 'Turn lights on' : 'Turn lights off';
+        label(power, text);
+        power.setAttribute('aria-label', `${text}, ${group.name}`);
         power.setAttribute('aria-busy', pending);
-        lock(power, available, pending);
       };
     },
 
@@ -220,7 +253,8 @@ export function lightControls(controls) {
           line.append(power);
           updates.push(update);
           if (profile.brightness) updates.push(setting(settings, device, controls, 'brightness', 'Brightness', 1, 100));
-          if (profile.white) updates.push(setting(settings, device, controls, 'kelvin', 'White temperature', profile.min ?? 2000, profile.max ?? 6500));
+
+          if (profile.white) updates.push(setting(settings, device, controls, 'kelvin', 'White light', profile.min ?? 2000, profile.max ?? 6500));
           if (profile.color) updates.push(colors(settings, device, controls));
         }
         refresh(device, updates);

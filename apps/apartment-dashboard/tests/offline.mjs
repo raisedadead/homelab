@@ -79,7 +79,7 @@ try {
         await page.keyboard.press('Enter');
         await view('device');
         check(await fits());
-        await page.locator('[data-back]').tap();
+        await page.getByRole('button', { name: 'Close', exact: true }).tap();
         await view('devices');
         check(await row.evaluate(el => el === document.activeElement));
       }

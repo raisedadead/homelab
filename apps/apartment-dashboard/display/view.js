@@ -1,11 +1,11 @@
-import { icon } from '../shared/ui.js';
+import { symbol as icon } from './symbols.js';
 import { createPages, element, label, link } from './pages.js';
 
 export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   const listeners = new AbortController();
   const { signal } = listeners;
-  const pages = createPages(roster, planUrl, signal, widgets);
-  const { routes, firstRoom, panel, strip } = pages;
+  const pages = createPages(roster, planUrl, signal, widgets, navigate);
+  const { routes, directory, card } = pages;
   const theme = document.documentElement.dataset;
   const toggle = element('button', 'theme');
   toggle.dataset.themeToggle = '';
@@ -21,25 +21,30 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   };
 
   const bar = element('header', 'bar');
-  const back = link('overview', 'back', 'back');
+  const back = link('overview', 'back', 'back', 'Back');
   back.dataset.back = '';
-  const previous = element('span', '');
-  back.append(previous);
   const clock = link('overview', 'clock', 'clock');
+  clock.setAttribute('aria-label', 'Clock');
+  clock.title = 'Clock';
   const time = element('time', '');
-  const date = element('span', 'date');
   clock.append(time);
   const navigation = element('nav', 'destinations');
   navigation.setAttribute('aria-label', 'Display');
-  const rooms = link(firstRoom.path, '', 'home', 'Rooms');
-  const devices = link('devices', '', 'list', 'All devices');
-  navigation.append(rooms, devices);
-  bar.append(back, clock, date, navigation);
+  const home = link(directory.path, 'primary', 'home', 'Home');
+  const devices = link('devices', 'devices', 'devices');
+  devices.title = 'All devices';
+  devices.setAttribute('aria-label', devices.title);
+  navigation.append(home, devices);
+  const utilities = element('div', 'utilities');
+  utilities.append(toggle);
+  bar.append(back, clock, navigation, utilities);
+
+  if (widgets) bar.append(widgets.frame);
   const page = element('div', 'page');
   page.tabIndex = -1;
   const announcement = element('p', 'visually-hidden');
   announcement.setAttribute('role', 'status');
-  root.replaceChildren(page, announcement);
+  root.replaceChildren(bar, page, announcement);
 
   const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' });
   const hour = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -48,10 +53,8 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     clearTimeout(tick);
     const now = new Date();
     label(time, hour.format(now));
-    clock.setAttribute('aria-label', `Return to overview, ${time.textContent}`);
     label(pages.time, time.textContent);
-    label(date, day.format(now));
-    label(pages.date, date.textContent);
+    label(pages.date, day.format(now));
     if (!document.hidden) tick = setTimeout(updateClock, 60000 - now.getTime() % 60000);
   }
 
@@ -67,59 +70,72 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     if (!document.hidden && visits.length > 1) idle = setTimeout(reset, 90000);
   }
   function render() {
-    if (!signal.aborted) pages.render(current);
+    if (signal.aborted) return;
+
+    if (current.view === 'device') pages.render(visits[index - 1].target);
+    pages.render(current);
   }
   function remember(focus) {
     const visit = visits[index];
     visit.focus = focus;
     visit.top = root.scrollTop;
-    if (current.view === 'plan') {
-      visit.panel = panel.scrollTop;
-      visit.strip = strip.scrollTop;
-    }
+
+    if (current.view === 'plan') visit.panel = pages.panel.scrollTop;
   }
   function show(position) {
     const saved = visits[position];
-    const switching = current?.view === 'plan' && saved.target.view === 'plan';
+    const leavingCard = current?.view === 'device';
     index = position;
     current = saved.target;
     const { view, node, name } = current;
     root.dataset.view = view;
-    theme.scheme = view === 'overview' ? 'daylight' : 'atlas';
-    pages.select(current);
     widgets?.select(current);
-    if (view === 'overview') {
-      document.title = originalTitle;
-      pages.tools.append(toggle);
-      if (widgets) pages.tools.append(widgets.scenarios);
-      page.replaceChildren(node);
-    } else {
-      const parent = visits[index - 1].target;
-      const from = parent.view === 'plan' ? 'Rooms' : parent.view === 'device' ? 'Device' : parent.name;
-      previous.textContent = from;
-      back.setAttribute('aria-label', `Back to ${from}`);
-      back.href = '#' + parent.path;
-      if (view === 'plan') rooms.href = '#' + current.path;
-      navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
-      if (view === 'plan') rooms.setAttribute('aria-current', 'page');
-      if (view === 'devices') devices.setAttribute('aria-current', 'page');
-      // Browser history can retain titles: don't put household labels there.
-      document.title = `${view === 'device' ? 'Device' : view === 'plan' ? 'Rooms' : 'All devices'} · ${originalTitle}`;
-      if (!switching) {
-        if (widgets) bar.append(widgets.scenarios);
-        bar.append(toggle);
-        page.replaceChildren(bar, node);
-      }
+
+    if (view === 'device') {
+      pages.select(current);
+      root.append(card);
+
+      widgets?.moveScenarios(card);
+      pages.render(current);
+      card.showModal();
+      card.scrollTop = 0;
+      document.title = `Device · ${originalTitle}`;
+      label(announcement, `${current.group.name} · ${name}`);
+      activity();
+
+      return;
     }
+
+    if (leavingCard) {
+      card.close();
+
+      widgets?.moveScenarios(null);
+      card.remove();
+    }
+
+    const overview = view === 'overview';
+    theme.scheme = overview ? 'daylight' : 'atlas';
+    back.hidden = clock.hidden = overview;
+
+    if (!overview) back.href = '#' + visits[index - 1].target.path;
+    navigation.querySelector('[aria-current]')?.removeAttribute('aria-current');
+
+    if (current === directory) home.setAttribute('aria-current', 'page');
+
+    if (view === 'devices') devices.setAttribute('aria-current', 'page');
+    // Browser history can retain titles: never put household labels there.
+    document.title = overview ? originalTitle : `${view === 'plan' ? 'Home' : 'Devices'} · ${originalTitle}`;
+
+    if (!leavingCard || page.firstElementChild !== node) pages.select(current);
+
+    if (page.firstElementChild !== node) page.replaceChildren(node);
     render();
     root.scrollTop = saved.top ?? 0;
-    if (view === 'plan') {
-      panel.scrollTop = saved.panel ?? 0;
-      strip.scrollTop = saved.strip ?? current.tab.offsetTop - (strip.clientHeight - current.tab.offsetHeight) / 2;
-    }
-    const focus = saved.focus?.isConnected && !saved.focus.hidden ? saved.focus : switching ? current.tab : page;
+
+    if (view === 'plan') pages.panel.scrollTop = saved.panel ?? 0;
+    const focus = saved.focus?.isConnected && !saved.focus.hidden ? saved.focus : page;
     focus.focus({ preventScroll: true });
-    label(announcement, view === 'device' ? `${current.group.name} · ${name}` : name);
+    label(announcement, name);
     activity();
   }
   function reset() {
@@ -127,7 +143,6 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     session = crypto.randomUUID();
     visits.length = 0;
     visits.push({ target: routes.get('overview') });
-    rooms.href = '#' + firstRoom.path;
     history.replaceState({ session, index: 0 }, '', '#overview');
     show(0);
   }
@@ -140,20 +155,31 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     else history.pushState(state, '', '#' + target.path);
     show(next);
   }
+
+  function navigate(target, from) {
+    if (target === current) {
+      root.scrollTop = pages.panel.scrollTop = 0;
+
+      return;
+    }
+
+    const switching = current.view === 'plan' && target.view === 'plan' &&
+      current !== directory && target !== directory;
+
+    if (!switching) remember(from);
+    visit(target, switching);
+  }
+
+  card.addEventListener('close', () => {
+    if (!card.open && current.view === 'device') history.back();
+  }, { signal });
   root.addEventListener('click', event => {
     const anchor = event.target.closest('a');
     if (!anchor || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (anchor === back) return history.back();
     if (anchor === clock) return reset();
-    const target = routes.get(anchor.hash.slice(1));
-    if (target === current) {
-      root.scrollTop = panel.scrollTop = 0;
-      return;
-    }
-    const switching = current.view === 'plan' && target.view === 'plan';
-    if (!switching) remember(anchor);
-    visit(target, switching);
+    navigate(routes.get(anchor.hash.slice(1)), anchor);
   }, { signal });
   window.addEventListener('popstate', ({ state }) => {
     if (document.hidden || state?.session !== session || !visits[state.index]) return reset();
@@ -161,7 +187,9 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     show(state.index);
   }, { signal });
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && index > 0 && !event.repeat) history.back();
+    if (event.key === 'Escape' && index > 0 && !event.repeat && !document.querySelector('dialog[open]')) {
+      history.back();
+    }
   }, { signal });
   for (const type of ['keydown', 'pointerdown', 'wheel', 'touchmove']) {
     window.addEventListener(type, activity, { passive: true, signal });

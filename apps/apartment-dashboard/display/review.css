@@ -1,26 +1,27 @@
+:root { --notice: calc(max(48px, 2.5rem) + env(safe-area-inset-top)); }
 .scenarios {
+  display: flex;
+  align-items: center;
+  gap: .5em;
   position: relative;
-  display: grid;
-  flex: none;
-  width: var(--control);
-  height: var(--control);
-  place-items: center;
-  border: 1px solid var(--edge, var(--dl-ring));
-  border-radius: 50%;
+  justify-content: center;
+  min-height: 48px;
+  font-size: .9rem;
+  font-weight: 550;
+  color: var(--muted);
 }
-.scenarios select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 1rem; }
-.scenarios:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
-.tools .scenarios { margin-left: auto; order: 1; }
-.tools .theme { order: 2; }
-.bar .scenarios { margin-inline-start: .25em; }
-@media (max-width: 38rem) {
-  .bar { gap: 2px; }
-  .bar .scenarios { margin: 0; }
-  .bar .clock { padding: 0; }
-  .bar .clock svg { display: none; }
-  .bar .destinations { gap: 0; }
-}
-@media (max-width: 22rem) {
-  .bar .clock time { font-size: 1.1em; }
-  .tools p { font-size: .91em; }
+.scenarios svg { flex: none; }
+#connection { line-height: 1.25; white-space: normal; padding-inline: .5em; }
+#connection .scenarios { margin: auto; width: fit-content; max-width: 100%; color: inherit; }
+#connection[data-state="stale"] ~ #stage .scenarios { background: #ffe0a3; color: #40290a; }
+.scenario-message { text-align: center; }
+.scenarios select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 1rem; }
+.scenarios:focus-within { outline: 3px solid currentColor; outline-offset: -3px; }
+.detail .scenarios { margin-top: .45em; box-shadow: inset 0 1px var(--line); }
+.frame-menu { flex: none; border: 1px solid var(--edge, var(--dl-ring)); border-radius: 1.1em; }
+.frame-menu svg { width: 1.4em; height: 1.4em; }
+@media (max-width: 28rem) {
+  .bar { gap: 2px; padding-inline: 4px; }
+  .bar :is(.primary, .back, .frame-menu) { flex-direction: column; gap: 0; padding-inline: 0; border-radius: .8em; }
+  .bar .frame-menu { font-size: .94em; min-width: 50px; }
 }

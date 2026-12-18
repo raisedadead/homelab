@@ -29,22 +29,27 @@ try {
   });
   const view = name => page.locator(`[data-view=${name}]`).waitFor();
   const stage = page.locator('#stage');
-  const status = page.locator('#connection');
+  const status = page.locator('.scenario-message');
   const scenario = kind => page.locator('.scenarios select').selectOption(kind);
   const pins = page.locator('[data-pin]');
   const current = page.locator('.pin.selected:visible').first();
-  const selected = page.locator('[data-room][aria-current]');
+  const selected = page.locator('[data-active-room]');
+  const home = page.getByRole('link', { name: 'Home', exact: true });
+  const directory = page.locator('.directory');
+  const card = page.locator('.detail[open]');
   const power = page.locator('.detail [data-power]');
   const level = page.locator('.detail [data-setting=brightness]');
   const temperature = page.locator('.detail [data-setting=kelvin]');
   const color = page.locator('.detail [data-setting=rgb]');
   const fit = async () => check(await stage.evaluate(root => {
     if (root.scrollWidth > root.clientWidth + 1) return false;
-    for (const el of root.querySelectorAll('a,button,input,select')) {
+
+    for (const el of document.querySelectorAll('a,button,input,select,summary')) {
       const r = el.getBoundingClientRect();
       if (!r.width || getComputedStyle(el).visibility === 'hidden') continue;
       if (r.left < -1 || r.right > innerWidth + 1) return false;
-      if (el.matches('a,button') && (r.height < 43.9 || r.width < 43.9)) return false;
+
+      if (r.height < 47.9 || r.width < 47.9) return false;
     }
     return true;
   }));
@@ -62,6 +67,22 @@ try {
   step = 'first paint and network isolation';
   await page.goto(url);
   await view('plan');
+  await directory.waitFor();
+  await pins.first().waitFor();
+  check(await home.isVisible() && !await page.locator('.shade').isVisible());
+  const states = () => pins.evaluateAll(nodes => nodes.map(node => node.dataset.state).join());
+  const roomIcons = () => page.locator('[data-room]').evaluateAll(nodes => nodes.map(n => n.querySelector('svg').innerHTML));
+  const icons = await roomIcons();
+  check(new Set(icons).size === icons.length);
+  const initial = await states();
+  const firstRoom = page.locator('[data-room]').first();
+  await firstRoom.tap();
+  await selected.waitFor();
+  check(initial === await states());
+  await page.locator('[data-back]').tap();
+  await directory.waitFor();
+  check(await firstRoom.evaluate(el => el === document.activeElement));
+  await firstRoom.tap();
   await current.waitFor();
   check((await status.innerText()).includes('Simulated') && !failed);
   check(await page.evaluate(() => document.querySelector('meta[http-equiv="Content-Security-Policy"]').content.includes("connect-src 'none'")));
@@ -75,10 +96,10 @@ try {
   const mask = () => shade.evaluate(el => getComputedStyle(el).clipPath);
   const base = await mask();
   check(base !== 'none');
-  step = 'room masks and clear';
-  await page.locator('.focus-room').tap();
-  check(!await shade.isVisible());
-  await page.locator('.focus-room').tap();
+  step = 'room masks and whole home';
+  await home.tap();
+  check(!await shade.isVisible() && initial === await states());
+  await firstRoom.tap();
   check(await shade.isVisible() && await mask() === base);
   const another = page.locator('.pin:not(.selected):visible').first();
   const other = page.locator(`[data-pin="${await another.getAttribute('data-pin')}"]`);
@@ -99,9 +120,11 @@ try {
   const open = async () => {
     await page.locator(`[data-device="${first}"]`).tap();
     await view('device');
+    check(await card.isVisible() && await selected.isVisible());
+    check(await card.evaluate(el => el.matches(':modal') && el.contains(document.activeElement)));
   };
   const back = async () => {
-    await page.locator('[data-back]').tap();
+    await card.locator('.close-card').tap();
     await view('plan');
   };
   await open();
@@ -128,6 +151,10 @@ try {
   await expectStyle(symbol, '--light', '#ff9e49');
   await temperature.press('End');
   await expectStyle(symbol, '--light', '#d0e7ff');
+  check(!/\d{4} K/.test(await card.innerText()));
+  await card.locator('summary').tap();
+  check(/\d{4} K/.test(await card.innerText()));
+  await card.locator('summary').tap();
   step = 'color across detail, list, marker and light spill';
   const swatch = page.locator('[data-swatch]').last();
   await swatch.tap();
@@ -135,7 +162,15 @@ try {
   check(await swatch.getAttribute('aria-pressed') === 'true');
   await update(color, '#307ce5');
   await expectStyle(symbol, '--light', '#307ce5');
+  check(!/#[a-f0-9]{6}/i.test(await card.innerText()));
+  await card.locator('summary').tap();
+  check(/#307ce5/i.test(await card.innerText()));
   await back();
+  check((await selected.innerText()).includes('Blue') && !/#[a-f0-9]{6}/i.test(await stage.innerText()));
+  await open();
+  check(!await card.locator('details').evaluate(el => el.open));
+  await page.mouse.click(4, 4);
+  await view('plan');
   await expectStyle(pin, '--light', '#307ce5');
   await expectStyle(pool, '--light', '#307ce5');
   await expectStyle(page.locator(`[data-device="${first}"]`), '--light', '#307ce5');
@@ -153,11 +188,11 @@ try {
   await changed(power, 'aria-pressed', on);
   await scenario('deny');
   await power.tap();
-  await page.waitForFunction(() => /denied/i.test(document.querySelector('#connection').textContent));
+  await page.waitForFunction(() => /denied/i.test(document.querySelector('.scenario-message').textContent));
   check(await power.getAttribute('aria-pressed') !== on);
   await scenario('timeout');
   await power.tap();
-  await page.waitForFunction(() => /timed out/i.test(document.querySelector('#connection').textContent));
+  await page.waitForFunction(() => /timed out/i.test(document.querySelector('.scenario-message').textContent));
   check(await power.getAttribute('aria-pressed') !== on);
   await scenario('recover');
   await scenario('unavailable');
@@ -167,6 +202,20 @@ try {
   step = 'room power and independent pins';
   const room = page.locator('[data-room-power]');
   const others = () => page.locator('.pin:not(.selected)').evaluateAll(nodes => nodes.map(n => n.dataset.state).join(','));
+
+  if (!await room.isVisible()) {
+    check(await selected.locator('[data-power]').count() === 1);
+    const rooms = icons.length;
+
+    for (let n = 1; n < rooms; n++) {
+      await home.tap();
+      await directory.locator('[data-room]').nth(n).tap();
+
+      if (await room.isVisible()) break;
+    }
+  }
+
+  check(await room.isVisible());
   const othersBefore = await others();
   for (let i = 0; i < 2; i++) {
     const anyOn = await page.locator('.light-row [data-power][aria-pressed=true]').count();
@@ -175,6 +224,8 @@ try {
       el.getAttribute('aria-busy') === 'false' && el.dataset.state === (on ? 'off' : 'on')), anyOn > 0);
   }
   check(othersBefore === await others());
+  await home.tap();
+  await firstRoom.tap();
   const sizes = [[1920, 1080], [1440, 900], [1280, 720], [768, 1024], [390, 844], [320, 660]];
   for (let theme = 0; theme < 2; theme++) {
     await page.locator('[data-theme-toggle]').tap();
@@ -189,7 +240,7 @@ try {
       await fit();
       await back();
       step = `list fit ${width}`;
-      await page.locator('a[href="#devices"]').first().tap();
+      await page.getByRole('link', { name: 'All devices' }).tap();
       await view('devices');
       await fit();
       check(await page.locator('[data-power]').count() > count);
@@ -208,7 +259,44 @@ try {
   await changed(extra, 'aria-pressed', old);
   await page.locator('.clock').tap();
   await view('overview');
+  check(JSON.stringify(await roomIcons()) === JSON.stringify(icons));
+  check(await page.locator('.rooms .room').evaluateAll(nodes => nodes.every(node => {
+    const name = node.querySelector('strong').getBoundingClientRect();
+    const reading = node.querySelector('.value').getBoundingClientRect();
+
+    return name.width >= 80 && reading.top >= name.bottom;
+  })));
   await fit();
+  await home.tap();
+  await directory.waitFor();
+  step = 'frame brightness and recovery rehearsal';
+  const frame = page.locator('[data-frame-menu]');
+  const preview = page.locator('.frame-preview[open]');
+  const setting = preview.locator('[data-frame-brightness]');
+  const original = await states();
+  await frame.tap();
+  await fit();
+  await update(setting, 68);
+  check(await setting.inputValue() === '68' && await page.locator('.frame-shade').evaluate(el => el.style.opacity === '0.32'));
+  await preview.locator('[data-frame-recovery]').tap();
+  await fit();
+  await preview.getByRole('button', { name: 'Open Frameo' }).tap();
+  check((await preview.locator('h2').innerText()).includes('Open Frameo'));
+  await preview.locator('.frame-return').tap();
+  await preview.locator('.frame-return').tap();
+  await preview.locator('[data-frame-dim]').tap();
+  check(await setting.inputValue() === '5');
+  await preview.locator('[data-frame-dim]').tap();
+  check(await setting.inputValue() === '68');
+  await preview.locator('[data-frame-sleep]').tap();
+  await page.locator('[data-frame-wake]').tap();
+  await frame.tap();
+  check(await setting.inputValue() === '5');
+  await preview.locator('[data-frame-system]').tap();
+  check(await setting.inputValue() === '100');
+  await page.keyboard.press('Escape');
+  await directory.waitFor();
+  check(original === await states() && await frame.evaluate(el => el === document.activeElement));
   check(!failed);
   console.log(`PASS: interactive lights, ${count} mapped, list-only, room focus, power, dimming, whites, RGB, stale, external, denied, recovery, 12 layouts, offline only`);
 } catch {

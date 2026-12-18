@@ -32,11 +32,13 @@ async function targets(page, description) {
   const failures = await page.evaluate(() => {
     const stage = document.querySelector('#stage');
     const failures = [];
-    const scroll = [stage, ...stage.querySelectorAll('.strip, .panel')].map(el => [el, el.scrollTop]);
+    const surface = stage.querySelector('dialog[open]') ?? stage;
+    const scroll = [stage, ...stage.querySelectorAll('.panel')].map(el => [el, el.scrollTop]);
     if (document.documentElement.scrollWidth > innerWidth + 1 || stage.scrollWidth > stage.clientWidth + 1) {
       failures.push('horizontal overflow');
     }
-    for (const el of stage.querySelectorAll('button, a')) {
+
+    for (const el of surface.querySelectorAll('button, a, summary')) {
       if (!el.getClientRects().length) continue;
       el.scrollIntoView({ block: 'center' });
       const b = el.getBoundingClientRect();
@@ -117,12 +119,13 @@ try {
       await pin.waitFor();
       await pin.tap();
       await view('device');
-      assert.equal(await real.locator('h1').textContent(), roster.devices[0].name);
+      assert.equal(await real.locator('dialog[open] h2').textContent(), roster.devices[0].name);
       await targets(real, `Device · ${size}`);
-      await real.locator('[data-back]').tap();
+      await real.locator('.close-card').tap();
       await view('plan');
       assert.ok(await focused(pin), `Back to map pin · ${size}`);
       for (const area of roster.rooms) {
+        await real.locator('.primary').tap();
         await real.locator(`[data-room="${area.id}"]`).tap();
         const rows = real.locator('[data-device]');
         assert.deepEqual(await rows.evaluateAll(nodes => nodes.map(n => n.dataset.device)),
@@ -138,7 +141,7 @@ try {
   assert.equal(await real.locator(`[data-pin="${unmapped}"]`).count(), 0);
   await real.locator(`[data-device="${unmapped}"]`).first().tap();
   await real.locator('[data-view=device]').waitFor();
-  await real.locator('[data-back]').tap();
+  await real.locator('.close-card').tap();
   await real.locator('[data-view=plan]').waitFor();
   await real.goForward();
   await real.locator('[data-view=device]').waitFor();
@@ -208,7 +211,7 @@ try {
     window.render = createView(document.querySelector('#stage'), parseRoster(source),
       `data:image/svg+xml,${encodeURIComponent(art)}`);
   }, crowded);
-  assert.equal(await offline.locator('.detail h1').textContent(), fixture.devices[0].name);
+  assert.equal(await offline.locator('.detail h2').textContent(), fixture.devices[0].name);
   assert.equal(await offline.locator('.detail b').count(), 0);
   await offline.keyboard.press('Escape');
   await offline.locator('[data-view=plan]').waitFor();
@@ -236,13 +239,18 @@ try {
     assert.deepEqual(await scroll(), position);
     assert.ok(await focused(last));
   }
+
+  await offline.locator('.primary').tap();
   await offline.locator('[data-room=two]').tap();
   await offline.locator('[data-pin=c]').waitFor();
   assert.ok(await offline.locator('[data-pin=a]').isHidden());
+  await offline.locator('.primary').tap();
   await offline.locator('[data-room=r7]').tap();
   assert.equal(await offline.locator('h1').textContent(), `7 ${longName}`);
   assert.equal(await offline.locator('.summary').textContent(), 'No devices');
   await offline.keyboard.press('Escape');
+  await offline.locator('.directory').waitFor();
+  await offline.locator('.clock').tap();
   await offline.locator('[data-view=overview]').waitFor();
   await targets(offline, 'Daylight long room names');
   await offline.locator('[data-room=one]').tap();
@@ -307,7 +315,7 @@ try {
   await status('stale');await reading('61%');
   socket.send(JSON.stringify([{ ...light, brightness: 18 }]));await status('connected');await reading('18%');
   assert.ok(await focused(lamp));
-  assert.equal(await page.locator('[data-room][aria-current]').getAttribute('data-room'), 'one');
+  assert.equal(await page.locator('.panel[data-active-room]').getAttribute('data-active-room'), 'one');
   socket.send('{');await status('stale');await reading('18%');
   await page.clock.fastForward(1100);socket = await waitForSocket(3);
   socket.send(JSON.stringify([light]));await status('connected');

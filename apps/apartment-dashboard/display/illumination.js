@@ -4,28 +4,12 @@ function polygon(points) {
   return points.map(([x, y]) => `${x * 100}% ${y * 100}%`).join(',');
 }
 
-export function illumination(art, strip, groups, { regions, spill }) {
+export function illumination(art, groups, { regions, spill }) {
   const outlines = new Map();
   const shade = document.createElement('div');
   shade.className = 'shade';
   shade.hidden = true;
   art.append(shade);
-  const focus = document.createElement('button');
-  focus.className = 'tab focus-room';
-  let selected;
-  let focused = true;
-
-  function update() {
-    const outline = outlines.get(selected);
-    focus.hidden = !outline;
-    focus.textContent = focused ? 'Show all' : 'Focus room';
-    shade.hidden = !outline || !focused;
-    if (outline) shade.style.clipPath = outline;
-  }
-  focus.onclick = () => {
-    focused = !focused;
-    update();
-  };
   for (const [id, group] of groups) {
     const area = regions && Object.hasOwn(regions, id) && regions[id];
     if (!area) continue;
@@ -38,18 +22,18 @@ export function illumination(art, strip, groups, { regions, spill }) {
       const region = document.createElement('div');
       region.className = 'region';
       region.style.clipPath = `polygon(${shape})`;
-      region.onclick = () => group.tab.click();
+      region.onclick = () => group.open();
       art.append(region);
     }
     outlines.set(group, `polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,${holes.join(',')})`);
   }
-  if (outlines.size) strip.append(focus);
 
   return {
     select(group) {
-      if (selected !== group) focused = true;
-      selected = group;
-      update();
+      const outline = outlines.get(group);
+      shade.hidden = !outline;
+
+      if (outline) shade.style.clipPath = outline;
     },
     source({ x, y }, room) {
       const pool = document.createElement('div');

@@ -1,0 +1,87 @@
+/* Leave the Frame button legible even at the lowest simulated level. */
+.frame-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background: rgb(0 0 0 / 68%);
+}
+.frame-preview, .frame-sleep { overscroll-behavior: contain; }
+.frame-preview::backdrop, .frame-sleep::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(0 0 0 / 24%);
+}
+.frame-preview {
+  font-size: clamp(1rem, 1.12vw, 1.375rem);
+  width: min(26em, 100% - 24px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  scroll-padding-top: calc(var(--control) + 1.5em);
+  padding: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 1em 3em rgb(0 0 0 / 22%);
+}
+.frame-preview header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5em;
+  padding: .7em 1em;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.frame-preview h1 { font-size: 1.4em; }
+.frame-preview h2 { font-size: 1.2em; }
+.frame-preview section, .frame-modes, .frame-level {
+  display: grid;
+  gap: .6em;
+}
+.frame-preview section { padding: 1em; }
+.frame-preview p { color: var(--muted); font-size: .92em; }
+.frame-level {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .25em;
+  font-size: 1.12em;
+  font-weight: 600;
+}
+.frame-level span { color: var(--accent); }
+.frame-level input { grid-column: 1 / -1; min-height: var(--control); }
+.frame-modes { grid-template-columns: 1fr 1fr; }
+.frame-preview button {
+  gap: .35em;
+  padding: .45em .7em;
+  min-height: var(--control);
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.frame-preview :is([data-frame-recovery], .frame-return) {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  margin-top: .4em;
+}
+.frame-devices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr)); }
+.frame-devices :is(h2, p, .frame-return) { grid-column: 1 / -1; }
+
+.frame-sleep, .frame-sleep button, .frame-sleep::backdrop { background: black; }
+.frame-sleep, .frame-sleep button {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+}
+.frame-sleep button:is(:hover, :active) { box-shadow: none; scale: none; }
+.frame-sleep button:focus-visible { outline-color: white; }

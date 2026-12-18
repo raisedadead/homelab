@@ -1,4 +1,5 @@
 import { icon } from '../shared/ui.js';
+import { framePreview } from './frame-preview.js';
 import { parseRoster } from './feed.js';
 import { lightControls } from './light-controls.js';
 import { element, label } from './pages.js';
@@ -12,8 +13,7 @@ data.remove();
 const config = parseRoster(roster);
 if (!config || !Array.isArray(readings)) throw new Error('Invalid review');
 
-// Begin in a furnished room with a controllable light. Use only simulation
-// profiles, never a guessed device binding or an inference from a reading.
+// Seed the lighting from simulation profiles, never guessed device bindings.
 const lights = config.devices.filter(d => !d.audio);
 const mapped = new Set(config.plan?.pins.map(pin => pin.id));
 const placed = lights.filter(d => mapped.has(d.id));
@@ -34,16 +34,22 @@ if (profiles) {
 }
 
 const indicator = document.querySelector('#connection');
+const cardStatus = element('span', 'scenario-message');
 let render;
 function refresh() {
   const { online, message } = controls;
   indicator.dataset.state = online ? 'preview' : 'stale';
-  label(indicator, `Simulated · ${message || (online ? 'Lighting' : 'Offline')}`);
+  const feedback = `Simulated · ${message || (online ? 'Lighting' : 'Offline')}`;
+  label(cardStatus, feedback);
   render?.();
 }
 const controls = simulation(config.devices, readings, refresh, profiles ?? undefined);
 const scenarios = element('label', 'scenarios');
 scenarios.innerHTML = icon('settings');
+
+scenarios.append(cardStatus);
+
+indicator.replaceChildren(scenarios);
 const select = element('select', '');
 select.setAttribute('aria-label', 'Simulate a change');
 scenarios.append(select);
@@ -60,8 +66,17 @@ select.onchange = () => {
 };
 const widgets = {
   ...lightControls(controls),
-  scenarios,
-  start: demo ? `plan/${demo.room}` : 'devices',
+  frame: framePreview(),
+  moveScenarios(card) {
+    if (card) {
+      cardStatus.setAttribute('role', 'status');
+      card.append(scenarios);
+    } else {
+      cardStatus.removeAttribute('role');
+      indicator.append(scenarios);
+    }
+  },
+  start: 'home',
   cancel() { controls.cancel(); },
   select(target) {
     if (target.view === 'device') subject = target.device.audio ? null : target.device;

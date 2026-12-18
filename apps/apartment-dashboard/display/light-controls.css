@@ -4,20 +4,19 @@
   justify-content: space-between;
   gap: .6em;
 }
-.light-header h1 { min-width: 0; }
+.light-header { flex-wrap: wrap; }
+.light-header h1, .light-status .reading { min-width: 0; overflow-wrap: anywhere; }
 .light-room {
   flex: none;
   min-height: 48px;
-  gap: .45em;
   padding: .5em .75em;
-  inline-size: 7.5em;
+  min-inline-size: min(9.5em, 100%);
+  max-inline-size: 100%;
   border: 1px solid var(--accent);
   color: var(--accent);
   background: var(--key);
-  font-size: max(.875rem, .9em);
-  white-space: nowrap;
+  font-size: max(1rem, .9em);
 }
-.light-room[aria-busy="true"] svg { display: none; }
 .light-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -28,41 +27,43 @@
 .light-dimmer .row { padding-block: .7em .15em; }
 .light-power {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  justify-items: center;
-  padding: 0 .2em;
-  inline-size: 3.8em;
+  flex: none;
+  padding: 0;
+  inline-size: max(56px, 3.6em);
   min-height: max(48px, 2.5em);
   color: var(--ink);
 }
-.light-power::before {
+.light-power::before, .light-power::after {
   content: '';
-  grid-area: 1 / 1 / 2 / -1;
+  grid-area: 1 / 1;
   box-sizing: border-box;
-  inline-size: calc(100% + .32em);
-  block-size: 2em;
-  border: 1px solid var(--muted);
   border-radius: 2em;
+}
+.light-power::before {
+  inline-size: max(56px, 3.6em);
+  block-size: 2em;
+  border: 2px solid var(--muted);
   background: var(--key);
 }
-.light-power svg {
-  grid-area: 1 / 1;
-  position: relative;
-  width: 1.55em;
-  height: 1.55em;
-  border-radius: 50%;
-  padding: .19em;
+.light-power::after {
+  justify-self: start;
+  margin-inline: .25em;
+  inline-size: 1.5em;
+  block-size: 1.5em;
   background: var(--muted);
-  color: var(--panel);
-  stroke-width: 2;
 }
 .light-power[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
-.light-power[aria-pressed="true"] svg { grid-column: 2; background: var(--on-accent); color: var(--accent); }
+.light-power[aria-pressed="true"]::after { justify-self: end; background: var(--on-accent); }
 .light-power:not([aria-pressed])::before { border-style: dashed; }
-.light-power:not([aria-pressed]) svg { grid-column: 1 / -1; }
+.light-power:not([aria-pressed])::after { display: none; }
+.light-power[aria-busy="true"]::after {
+  background: transparent;
+  border: .25em dotted var(--muted);
+}
+.light-power[aria-busy="true"][aria-pressed="true"]::after { border-color: var(--on-accent); }
 .light-power:focus-visible, .light-swatch:focus-visible { outline-offset: 0; }
 
-/* The field readouts replace the read-only list of metrics on light pages. */
+/* Interactive cards show the readings beside the controls. */
 .light-detail .metrics { display: none; }
 .light-settings { container-type: inline-size; }
 .light-field {
@@ -71,11 +72,13 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0 .5em;
   border-top: 1px solid var(--line);
-  margin-top: .6em;
-  padding-top: .8em;
+  margin-top: .375em;
+  padding-top: .5em;
 }
 .light-field label { color: var(--muted); }
-.light-value { font-weight: 550; white-space: nowrap; }
+.light-value { font-weight: 550; text-align: end; }
+.light-warm, .light-cool { font-size: max(.875rem, .9em); color: var(--muted); }
+.light-cool { text-align: end; }
 .light-row .light-field {
   grid-column: 1 / -1;
   grid-template-columns: 1.85em minmax(0, 1fr) 3.8em;
@@ -85,7 +88,7 @@
   text-align: center;
 }
 .light-row .light-field svg { color: var(--muted); justify-self: center; }
-.light-row .light-value { font-size: max(.875rem, .9em); }
+.light-row .light-value { font-size: max(.875rem, .9em); text-align: center; }
 
 .light-range, .light-picker {
   margin: 0;
@@ -157,12 +160,22 @@
 .light-picker::-moz-color-swatch { border: 2px solid var(--panel); border-radius: 50%; }
 .light-palette {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(48px, 1fr));
   gap: 4px;
   margin-top: .5em;
 }
-@container (min-width: 26rem) {
-  .light-palette { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+@container (width < 16em) {
+  .light-kelvin, .light-brightness { grid-template-columns: 1fr 1fr; }
+  :is(.light-kelvin, .light-brightness) :is(label, .light-value) { grid-column: 1 / -1; text-align: start; }
+  .light-rgb { grid-template-columns: 1fr auto; }
+  .light-rgb .light-value { text-align: start; }
+  .light-picker { grid-area: 1 / 2 / 3; }
+}
+@container (width < 204px) {
+  .light-palette { grid-template-columns: repeat(2, minmax(48px, 1fr)); }
+}
+@container (min-width: 412px) {
+  .light-palette { grid-template-columns: repeat(8, minmax(48px, 1fr)); }
 }
 .light-swatch { min-height: 48px; padding: 5px; display: grid; grid-template-columns: minmax(0, 1fr); }
 .light-swatch::before {
@@ -192,7 +205,14 @@
   scale: none;
 }
 :is(.light-row, .light-detail, .light-header) [aria-disabled] { cursor: progress; }
+@container (width < 18em) {
+  .light-row .row { grid-column: 1 / -1; }
+  .light-row .light-field { grid-column: 1; grid-row: 2; grid-template-columns: minmax(0, 1fr); }
+  .light-row .light-field svg { display: none; }
+  .light-power { grid-column: 2; grid-row: 2; justify-self: end; }
+  .light-header .light-room { min-inline-size: 0; }
+}
 @media (forced-colors: active) {
   .light-range { --track: CanvasText; }
-  .light-power svg { border: 1px solid ButtonText; }
+  .light-power::after { border: 3px solid ButtonText; }
 }

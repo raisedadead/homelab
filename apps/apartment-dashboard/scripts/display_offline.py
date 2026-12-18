@@ -51,6 +51,7 @@ def compose(package: Path | None, *, interactive=False, profiles: Path | None = 
     if interactive:
         css += (ROOT / 'display/light-controls.css').read_text()
         css += (ROOT / 'display/review.css').read_text()
+        css += (ROOT / 'display/frame-preview.css').read_text()
     if '</script' in bundle.lower() or '</style' in css.lower():
         raise ValueError('Unsafe inline delimiter')
     digest = base64.b64encode(hashlib.sha256(bundle.encode()).digest()).decode()

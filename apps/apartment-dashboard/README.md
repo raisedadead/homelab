@@ -13,7 +13,9 @@ review=$(mktemp -d)
 open "$review/index.html"
 ```
 
-Tap a bulb to switch it, tap a room to focus it, or choose **Show all** to remove the dimming layer. Select a device name for brightness, white temperature and colour where supported. **All devices** includes lights without pins. Use the sliders icon in the header for simulated disconnects, external switches and failures. Refresh resets the simulation. This file cannot control the house.
+**Home** shows the whole apartment. Choose a room to see its devices. Tap a light on the map or use its switch to turn it on or off. Tap the name for a control card. **Details** shows exact colour readings. Close the card to return to the same spot. The list icon includes devices without map pins. The clock returns to the quiet screen.
+
+**Frame** previews screen brightness, sleep and the device menu. Wake with one tap. The sliders icon simulates external changes and connection problems. Refresh resets the simulation. Nothing here changes a real light, screen or device setting.
 
 To verify the interactive file with an installed Chromium browser, set `CHROMIUM_EXECUTABLE` to its executable path and run `node tests/review.mjs "$review/index.html"`. `node --test tests/simulation.mjs` and `.venv/bin/python -m unittest discover -s tests -p test_display_commands.py` exercise simulated feedback and the isolated server policy. Neither command adds a write route to the viewer.
 
