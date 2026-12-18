@@ -76,8 +76,8 @@
 }
 .light-power:focus-visible, .light-swatch:focus-visible { outline-offset: 0; }
 
-/* Interactive cards show the readings beside the controls. */
-.light-detail .metrics { display: none; }
+/* Only cards with settings show the readings beside those controls. */
+.light-detail:has(.light-field) .metrics { display: none; }
 .light-settings { container-type: inline-size; }
 .light-field {
   display: grid;

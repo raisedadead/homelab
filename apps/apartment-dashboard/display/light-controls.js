@@ -167,21 +167,42 @@ export function lightControls(controls) {
   }
 
   return {
-    row({ entry, device, group }) {
-      const profile = controls.capabilities(device);
+    row({ entry, row, device, group }) {
+      let profile;
       const updates = [];
-      if (profile) {
-        const name = `${device.name}, ${group.name}`;
-        const { power, update } = powerButton(device, name, controls);
-        entry.classList.add('light-row');
-        entry.append(power);
-        updates.push(update);
-        if (profile.brightness) {
-          entry.classList.add('light-dimmer');
-          updates.push(setting(entry, device, controls, 'brightness', `Brightness, ${name}`, 1, 100, true));
+
+      return () => {
+        const next = controls.capabilities(device);
+
+        // Profile identity is stable through readings, but a grant can arrive
+        // or be withdrawn while this row is visible.
+        if (profile !== next) {
+          if (profile) {
+            const focused = entry.contains(document.activeElement);
+            entry.replaceChildren(row);
+            entry.classList.remove('light-row', 'light-dimmer');
+            updates.length = 0;
+
+            if (focused) row.focus({ preventScroll: true });
+          }
+
+          profile = next;
+
+          if (!profile) return;
+          const name = `${device.name}, ${group.name}`;
+          const { power, update } = powerButton(device, name, controls);
+          entry.classList.add('light-row');
+          entry.append(power);
+          updates.push(update);
+
+          if (profile.brightness) {
+            entry.classList.add('light-dimmer');
+            updates.push(setting(entry, device, controls, 'brightness', `Brightness, ${name}`, 1, 100, true));
+          }
         }
-      }
-      return () => refresh(device, updates);
+
+        refresh(device, updates);
+      };
     },
 
     room(panel, heading) {
@@ -235,24 +256,28 @@ export function lightControls(controls) {
       };
     },
 
-    detail(node) {
-      const reading = node.querySelector('.reading');
+    detail(node, reading, close) {
       const line = element('div', 'light-status');
       reading.before(line);
       line.append(reading);
       const settings = element('div', 'light-settings');
       node.append(settings);
-      let selected;
+      let selected, profile;
       const updates = [];
       return device => {
         // Bind handlers to one device, never to a mutable current selection.
         // Reuse its controls through feed updates, including during a drag.
-        if (selected !== device) {
+        const next = controls.capabilities(device);
+
+        if (selected !== device || profile !== next) {
+          if (line.contains(document.activeElement) || settings.contains(document.activeElement)) {
+            close.focus({ preventScroll: true });
+          }
           selected = device;
+          profile = next;
           updates.length = 0;
           line.replaceChildren(reading);
           settings.replaceChildren();
-          const profile = controls.capabilities(device);
           node.classList.toggle('light-detail', !!profile);
           if (!profile) return;
           const { power, update } = powerButton(device, device.name, controls);

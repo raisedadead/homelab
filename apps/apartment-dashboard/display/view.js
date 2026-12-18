@@ -41,7 +41,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   utilities.append(toggle);
   bar.append(back, clock, navigation, utilities);
 
-  if (widgets) bar.append(widgets.frame);
+  if (widgets?.frame) bar.append(widgets.frame);
   const page = element('div', 'page');
   page.tabIndex = -1;
   const announcement = element('p', 'visually-hidden');
@@ -91,13 +91,13 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     current = saved.target;
     const { view, node, name } = current;
     root.dataset.view = view;
-    widgets?.select(current);
+    widgets?.select?.(current);
 
     if (view === 'device') {
       pages.select(current);
       root.append(card);
 
-      widgets?.moveScenarios(card);
+      widgets?.moveScenarios?.(card);
       pages.render(current);
       card.showModal();
       card.scrollTop = 0;
@@ -111,7 +111,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     if (leavingCard) {
       card.close();
 
-      widgets?.moveScenarios(null);
+      widgets?.moveScenarios?.(null);
       card.remove();
     }
 
@@ -141,7 +141,7 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
     activity();
   }
   function reset() {
-    widgets?.cancel();
+    widgets?.cancel?.();
     session = crypto.randomUUID();
     visits.length = 0;
     visits.push({ target: routes.get('overview') });

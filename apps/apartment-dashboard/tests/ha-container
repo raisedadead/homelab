@@ -2,17 +2,22 @@
 # Exercise the real registry and subscribe_entities protocol without host ports,
 # saved configuration, credentials, an image pull, or access to a household.
 set -eu
-case "$#:${1-}" in
-  0:|1:--browser) ;;
+mode=${1-}
+cd "$(dirname "$0")/.."
+case "$#:$mode" in
+  0:|1:--browser) set -- ;;
+  1:--trial)
+    set -- --cidfile "${TRIAL_CIDFILE:?Run node tests/trial.mjs}" \
+      --mount "type=bind,source=$PWD/tests/trial-ha,target=/test/trial_ha.py,readonly" \
+      --log-driver=none ;;
   *) echo 'Usage: tests/ha-container [--browser]' >&2; exit 2 ;;
 esac
-cd "$(dirname "$0")/.."
 image=$(docker image inspect homeassistant/home-assistant:2026.12.2 --format '{{.Id}}')
 docker run --rm --pull=never --network=none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --tmpfs /tmp:rw,nodev,nosuid --tmpfs /config:rw,nodev,nosuid \
   --mount "type=bind,source=$PWD/scripts/ha_feed.py,target=/test/scripts/ha_feed.py,readonly" \
   --mount "type=bind,source=$PWD/scripts/display_source.py,target=/test/scripts/display_source.py,readonly" \
-  -e HOME=/config -w /test --entrypoint python -i "$image" -B -c "$(cat <<'PY'
+  "$@" -e HOME=/config -w /test --entrypoint python -i "$image" -B -c "$(cat <<'PY'
 import asyncio
 import json
 import logging
@@ -29,6 +34,7 @@ from scripts.display_source import watch
 from scripts.ha_feed import Roster
 
 browser = sys.argv[1:] == ['--browser']
+trial = sys.argv[1:] == ['--trial']
 
 async def main():
     hass = core.HomeAssistant('/config')
@@ -52,6 +58,10 @@ async def main():
                                                 original_name=name)
         first = lamp('rehearsal')
         other = lamp('unlisted')
+        if trial:
+            from trial_ha import exercise
+            await exercise(hass, first, other)
+            return
         hass.states.async_set(first.entity_id, 'on', {'brightness': 204})
         hass.states.async_set(other.entity_id, 'off')
         key = 'd' + sha256(first.id.encode()).hexdigest()[:12]
@@ -116,7 +126,7 @@ async def main():
         await hass.async_stop()
 
 logging.basicConfig(level=logging.ERROR)
-signal.alarm(75 if browser else 30)
+signal.alarm(75 if browser or trial else 30)
 asyncio.run(main())
 PY
-)" "$@"
+)" "$mode"

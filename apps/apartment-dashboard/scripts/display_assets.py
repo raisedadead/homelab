@@ -6,7 +6,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     '/': 'display/index.html',
     **{f'/{name}': f'display/{name}' for name in (
-        'view.css', 'view.js', 'pages.js', 'illumination.js', 'symbols.js', 'tones.js', 'client.js', 'feed.js',
+        'view.css', 'view.js', 'pages.js', 'illumination.js', 'symbols.js', 'tones.js',
+        'client.js', 'viewer.js', 'feed.js',
     )},
     **{f'/shared/{name}.js': f'shared/{name}.js' for name in ('ui', 'lake', 'light-color', 'snapshots')},
 }

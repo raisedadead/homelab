@@ -102,8 +102,9 @@ function floorPlan(plan, routes, groups, planUrl, signal, widgets) {
   const markers = plan.pins.map(({ id, x, y }) => {
     const item = routes.get(`device/${id}`);
     const pool = light.source({ x, y }, item.device.room);
-    const marker = widgets ? element('button', 'pin') : link(item.path, 'pin', fixture(item.device));
-    if (widgets) {
+    const marker = widgets?.toggle ? element('button', 'pin') : link(item.path, 'pin', fixture(item.device));
+
+    if (widgets?.toggle) {
       marker.innerHTML = icon(fixture(item.device));
       marker.onclick = () => {
         if (item.group !== selected) {
@@ -163,7 +164,7 @@ function floorPlan(plan, routes, groups, planUrl, signal, widgets) {
     },
     render() {
       for (const { marker, pool, item: { device, group } } of markers) {
-        widgets?.pin(marker, device);
+        widgets?.pin?.(marker, device);
         const text = `${group.name} · ${device.name} · ${reading(device)}`;
         if (marker.title === text) continue;
         marker.title = text;
@@ -200,7 +201,7 @@ function deviceCard(widgets) {
   names.append(location, title);
   header.append(symbol, names, close);
   node.append(header, status, metrics);
-  const controls = widgets?.detail(node);
+  const controls = widgets?.detail?.(node, status, close);
   const details = element('details', 'technical');
   const disclosure = element('summary', '', 'Details');
   disclosure.insertAdjacentHTML('afterbegin', icon('next'));
@@ -257,9 +258,9 @@ function deviceRow(device, group, detail) {
 
 function renderRows(group) {
   for (const { device, value, row, entry, controls } of group.items) {
+    controls?.();
     label(value, reading(device, !entry.classList.contains('light-dimmer')));
     paint(row, device);
-    controls?.();
   }
 }
 
@@ -282,7 +283,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
   const count = element('p', 'summary');
   const list = element('ul', 'list');
   panel.append(heading, count, list);
-  const roomControls = widgets?.room(panel, heading);
+  const roomControls = widgets?.room?.(panel, heading);
   const catalog = element('section', 'catalog');
   const sections = element('div', 'sections');
   catalog.append(element('h1', '', 'Devices'), sections);
@@ -318,7 +319,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal, widgets, 
   for (const device of devices) {
     const group = groups.get(device.room);
     const item = deviceRow(device, group, detail.node);
-    item.controls = widgets?.row(item);
+    item.controls = widgets?.row?.(item);
     group.items.push(item);
     routes.set(item.path, item);
   }

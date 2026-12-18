@@ -42,9 +42,9 @@ def certificates(work):
     return tls_context(cert, key), ssl.create_default_context(cafile=str(cert)), base64.b64encode(sha256(der).digest()).decode()
 
 
-def package_for(work, identity):
+def package_for(work, identity, other='missing'):
     plan = Path('tests/fixtures/display.svg').read_bytes()
-    identities = [identity, 'missing']
+    identities = [identity, other]
     keys = ['d' + sha256(value.encode()).hexdigest()[:12] for value in identities]
     source = {
         'version': 1, 'mode': 'live', 'plan_sha256': sha256(plan).hexdigest(),

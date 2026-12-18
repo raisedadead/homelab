@@ -41,6 +41,18 @@ A preview package has simulated readings and cannot be used by the gateway. Use 
 
 For an interactive private review, add `--interactive --profiles PROFILES`. Use an owner-only JSON file with exactly one entry per light key, each with boolean `brightness`, `white` and `color` fields. These enable simulated controls only. Neither the file nor the preview grants permission to operate a real device.
 
+### Rehearse one light in isolation
+
+**This trial is not in viewer releases and does not authorize testing against your home.** From this directory, with the project dependencies, OpenSSL, Brave Origin, a local Docker socket and the cached HA image above, run:
+
+```sh
+CHROMIUM_EXECUTABLE='/Applications/Brave Origin.app/Contents/MacOS/Brave Origin' node tests/trial.mjs
+```
+
+The test uses loopback HTTPS and isolated HA with fictional lights. It opens the approved light’s card from the map, checks power changes against HA and restores the original state. Only explicit **On** and **Off** are available, never room controls.
+
+`.venv/bin/python -EsB -m scripts.display_trial --help` describes the separate loopback-only trial. It requires Python 3.13, `websockets` 15.0.1, the full package revision digest, one approved light and separate private files for the read-only feed and command tokens. One newly paired viewer gets access for at most 300 seconds. Existing sessions gain no control.
+
 ### Rehearse LAN access
 
 From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. The one-client test runs DNS and HTTPS on the same isolated address, with no upstream resolver or real dashboard. The lab uses the Ansible virtualenv, local Unbound and `dig`, and the cached Docker images pinned in [the LAN tests](../../ansible/tests/lan/). It does not publish ports, change your resolver or issue public certificates.
@@ -81,6 +93,10 @@ The first runs Ansible against a disposable container, rejects stale approvals a
 Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
 
 Build code only with `.venv/bin/python -B -m scripts.display_release build 1.0.0 "$work/release-1"` in an owner-only directory outside the checkout. Keep the reviewed controller separate from the release being installed. See `--help` for the target directory layout and service prerequisites.
+
+Boot setup is optional and separately approved. The [native service playbook](../../ansible/playbooks/display-native.yml) needs a dedicated unprivileged user with a working systemd user bus. Use the reviewed controller’s canonical path outside the service root. Keep the root, `target.json` and private inputs owner-only. Stop if an existing `home-display.service` differs or has drop-ins; do not overwrite it.
+
+`provision` installs a disabled unit, not a release. After a separate deployment, `enable` requires the reviewed active release digest and existing user lingering. `disable` removes boot startup without stopping the viewer. The playbook never enables lingering. Rehearse offline with `.venv/bin/python -B -m unittest tests.test_display_native`.
 
 On a separately approved and provisioned host, `deploy ROOT RELEASE` and `rollback ROOT BACKUP_DIGEST` print a plan. Only append `--approve PLAN_DIGEST` after reviewing the target and change. `rollback ROOT none` stops the service. Code rollback does not restore private state or undo edits. Maintain separate encrypted backups.
 
