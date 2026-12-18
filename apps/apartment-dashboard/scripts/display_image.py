@@ -11,7 +11,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from scripts.display_assets import ROOT
-from scripts.display_release import publish
+from scripts.display_release import publish, read
 
 BASE = 'python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e'
 # uv.lock: websockets-15.0.1-py3-none-any.whl. No pip, index or build-time network.
@@ -49,6 +49,7 @@ def build_release(version: str, base: str, wheel: Path) -> dict:
             raise ValueError('Expected the locked websockets 15.0.1 pure Python wheel')
         context = Path(work).resolve()
         release = publish(ROOT, context / 'app', version=version)
+        (context / 'app/ready.py').write_bytes(read(ROOT / 'gateway/ready.py', source=True))
         with ZipFile(source) as archive:
             archive.extractall(context / 'app')
         return {**release, 'image': build(base, context)}
