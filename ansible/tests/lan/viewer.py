@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
+from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,26 +18,12 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parents[2] / 'apps/apartment-dashboard'
 HOST = 'display.lan.example.test'
 
-# Run in the app's venv. Only the allowlisted code enters the image; HA's
-# invented registry identity isn't known until the guest is ready.
+# Run in the app's venv. Only the compiled binary enters the gateway image.
 TOOLS = '''
 import json, sys
 from pathlib import Path
-from scripts.display_image import BASE, build_release, local_docker
-from tests.gateway_lab import package_for
-
-def package(work, identity):
-    directory = package_for(Path(work), identity)
-    return {p.name: p.read_text() for p in directory.iterdir()}
-
-def build(version, wheel):
-    return build_release(version, BASE, Path(wheel))['image']
-'''
-
-# gateway_rollout.py builds and stages its fictional fixture in one step.
-BUILD = TOOLS + '''
-files = package(sys.argv[1], 'lamp')
-print(json.dumps({'image': build(*sys.argv[2:]), 'files': files}))
+from scripts.display_image import build_release, local_docker
+from tests.gateway_lab import FIXTURE_BASE, package_for
 '''
 
 # Set up Linux ownership before any guest starts. Never mount the credential
@@ -85,7 +72,36 @@ def app(script, *args, data=None):
                                               cwd=APP, text=True, input=data))
 
 
-def run(lab, docker, image, ha_image):
+def local_fixture():
+    docker, base = app('print(json.dumps([local_docker(), FIXTURE_BASE]))')
+    image, = json.loads(subprocess.check_output([*docker, 'image', 'inspect', base]))
+    if (image['Os'], image['Architecture']) != ('linux', 'arm64'):
+        raise ValueError('Expected the cached Linux ARM64 Python fixture')
+    return docker, base
+
+
+def guest_mounts():
+    # Match the pure Python wheel in the dashboard's uv.lock, without pip or network access.
+    wheel = HERE.parents[2] / '.scratchpad/lan-cache/websockets-15.0.1-py3-none-any.whl'
+    digest = 'f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f'
+    with wheel.open('rb') as source:
+        if file_digest(source, 'sha256').hexdigest() != digest:
+            raise ValueError('Expected the locked websockets 15.0.1 pure Python wheel')
+    return [f'{HERE}/viewer_guest.py:/fixture.py:ro', f'{wheel}:/websockets.whl:ro']
+
+
+def build(version, binary):
+    return app('print(json.dumps(build_release(sys.argv[1], Path(sys.argv[2]))["image"]))', version, binary)
+
+
+def package(work, identity):
+    return app('''
+directory = package_for(Path(sys.argv[1]), sys.stdin.read())
+print(json.dumps({p.name: p.read_text() for p in directory.iterdir()}))
+''', work, data=identity)
+
+
+def run(lab, docker, base, image, ha_image):
     edge = yaml.safe_load((HERE / 'edge.yml').read_text())
     viewer = yaml.safe_load((APP / 'gateway/compose.yaml').read_text())['services']['display']
     # Preserve production options, entrypoint, command and healthcheck. Replace
@@ -103,10 +119,10 @@ def run(lab, docker, image, ha_image):
     # Run alongside DNS and edge rehearsals without sharing their network.
     edge['networks']['front']['ipam']['config'] = [{'subnet': '172.29.73.0/24'}]
     proxy['networks']['front']['ipv4_address'] = '172.29.73.2'
-    guest = {'image': image, 'pull_policy': 'never', 'read_only': True, 'cap_drop': ['ALL'],
+    guest = {'image': base, 'pull_policy': 'never', 'read_only': True, 'cap_drop': ['ALL'],
              'security_opt': ['no-new-privileges:true'], 'logging': {'driver': 'none'},
-             'user': '10001:10001', 'entrypoint': ['python', '-EsB', '-m', 'fixture'],
-             'volumes': [f'{HERE}/viewer_guest.py:/opt/display/fixture.py:ro']}
+             'user': '10001:10001', 'entrypoint': ['python', '-IB', '/fixture.py'],
+             'volumes': guest_mounts()}
     isolated = guest | {'network_mode': 'none'}
     if ha_image:
         fixture = isolated | {
@@ -135,11 +151,6 @@ def run(lab, docker, image, ha_image):
         return subprocess.run([*docker, 'compose', '--env-file', os.devnull, '-p', lab.name, '-f', config, *args],
                               env=env, timeout=timeout, check=True, text=True, input=data, stdout=subprocess.PIPE).stdout
 
-    def access(operation):
-        return invoke('exec', '-T', 'display', 'python', '-EsB', '-c',
-                      'from scripts.display_access import Access; from pathlib import Path; '
-                      f'a=Access(Path("/state/viewers")); {operation}')
-
     def probe(mode, credential):
         output = invoke('run', '--rm', '-T', 'client', mode, data=credential)
         if mode in ('probe', 'ha-pair'):
@@ -157,7 +168,7 @@ def run(lab, docker, image, ha_image):
             identity = invoke('exec', '-T', 'fixture', 'python', '-IB', '-c', READY, timeout=35)
             if not re.fullmatch('[a-zA-Z0-9_-]{1,64}', identity):
                 raise RuntimeError('Invalid HA registry identity')
-        files = app('print(json.dumps(package(sys.argv[1], sys.stdin.read())))', lab, data=identity)
+        files = package(lab, identity)
         invoke('run', '--rm', '-T', 'stage', data=json.dumps(files))
         env['DISPLAY_REVISION'] = json.loads(files['manifest.json'])['revision']
         if ha_image:
@@ -165,13 +176,13 @@ def run(lab, docker, image, ha_image):
         services.update(edge=proxy, display=viewer, client=client)
         config.write_text(json.dumps(compose))
         invoke('up', '--pull', 'never', '--no-build', '--wait', '--wait-timeout', '12', 'display', 'edge')
-        grant = access('print(a.issue("lab", 60))')
+        grant = invoke('exec', '-T', 'display', '/gateway', 'issue', 'lab', '60')
         session = probe('ha-pair' if ha_image else 'probe', grant)
         if ha_image:
             for phase in ('change', 'drop', 'restore'):
                 invoke('exec', '-T', 'fixture', 'touch', f'/config/{phase}')
                 probe(f'ha-{phase}', session)
-        access('a.revoke("lab")')
+        invoke('exec', '-T', 'display', '/gateway', 'revoke', 'lab')
         probe('revoked', session)
         if ha_image:
             # A fixture crash must not count as a successful revocation.
@@ -183,10 +194,10 @@ def run(lab, docker, image, ha_image):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('wheel', type=Path)
+    parser.add_argument('binary', type=Path)
     parser.add_argument('--home-assistant', action='store_true', help='use isolated cached Home Assistant 2026.12.2')
     args = parser.parse_args()
-    docker = app('print(json.dumps(local_docker()))')
+    docker, base = local_fixture()
     ha_image = None
     if args.home_assistant:
         ha_image = subprocess.check_output([*docker, 'image', 'inspect', '--format', '{{.Id}}',
@@ -202,9 +213,9 @@ if __name__ == '__main__':
                         root / 'config'], check=True)
         (root / 'Caddyfile').write_bytes((root / 'config/Caddyfile').read_bytes())
         issue(root)
-        image = app('print(json.dumps(build(*sys.argv[1:])))', f'0.{secrets.randbelow(999999)}.1', args.wheel.resolve())
+        image = build(f'0.{secrets.randbelow(999999)}.1', args.binary.resolve(strict=True))
         try:
-            run(root, docker, image, ha_image)
+            run(root, docker, base, image, ha_image)
         finally:
             subprocess.run([*docker, 'image', 'rm', '--no-prune', image], check=True, stdout=subprocess.DEVNULL)
         if ha_image:

@@ -32,6 +32,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TARGET: aarch64-unknown-linux-musl
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
     defaults:
       run:
         working-directory: apps/apartment-dashboard
@@ -55,33 +59,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      - name: Fetch the locked pure Python wheel
+      - name: Check build and scan policy and stage only public compilation inputs
         run: |
-          python -B - "$RUNNER_TEMP/websockets.whl" <<'PY'
-          import hashlib, sys, tomllib, urllib.request
+          python -B -m unittest discover -s gateway/ci -p 'test_*.py'
+          python -B - "$RUNNER_TEMP/public" <<'PY'
+          import sys
           from pathlib import Path
+          from gateway.ci.build import stage_sources
 
-          lock = tomllib.loads(Path('uv.lock').read_text())
-          package, = (p for p in lock['package'] if p['name'] == 'websockets')
-          wheel, = (w for w in package['wheels'] if w['url'].endswith('-py3-none-any.whl'))
-          with urllib.request.urlopen(wheel['url'], timeout=60) as response:
-              data = response.read()
-          if 'sha256:' + hashlib.sha256(data).hexdigest() != wheel['hash']:
-              sys.exit('Wheel differs from uv.lock')
-          Path(sys.argv[1]).write_bytes(data)
+          stage_sources(Path(sys.argv[1]))
           PY
-      - name: Pull the pinned base, build once and smoke test without a network
-        id: build
-        env:
-          # Attest the shipped manifest, not a Buildx-generated image index.
-          BUILDX_NO_DEFAULT_ATTESTATIONS: '1'
-        run: |
-          export PYTHONPATH="$RUNNER_TEMP/websockets.whl"
-          base=$(python -B -c 'from scripts.display_image import BASE; print(BASE)')
-          docker pull --platform linux/arm64 "$base"
-          python -B -m gateway.ci.build "$VERSION" "$PYTHONPATH" \
-            --archive "$RUNNER_TEMP/gateway.tar" --result "$RUNNER_TEMP/build.json"
-          jq -er '"config=" + .config' "$RUNNER_TEMP/build.json" >> "$GITHUB_OUTPUT"
       - name: Install Trivy and download a current database
         working-directory: ${{ runner.temp }}
         env:
@@ -92,6 +79,31 @@ jobs:
           echo "$TRIVY_SHA256  trivy.tgz" | sha256sum -c -
           tar -xzf trivy.tgz trivy
           ./trivy image --cache-dir "$RUNNER_TEMP/trivy-cache" --download-db-only --no-progress
+      - name: Block secrets in Rust sources and embedded public assets before compilation
+        working-directory: ${{ runner.temp }}
+        run: |
+          env -i HOME="$RUNNER_TEMP" TRIVY_DISABLE_TELEMETRY=true ./trivy fs \
+            --cache-dir "$RUNNER_TEMP/trivy-cache" --scanners secret --exit-code 1 \
+            --ignorefile /dev/null --offline-scan --skip-version-check --no-progress \
+            --output /dev/null public
+      - name: Install pinned Rust and fetch locked dependencies
+        working-directory: ${{ runner.temp }}/public/gateway
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          cargo install --locked --version 0.7.8 cargo-auditable
+          cargo fetch --locked --target "$TARGET"
+      - name: Test on ARM64 and build the static gateway with embedded dependency inventory
+        working-directory: ${{ runner.temp }}/public/gateway
+        run: |
+          cargo test --locked --offline --target "$TARGET"
+          cargo auditable build --locked --offline --release --target "$TARGET"
+      - name: Package once and smoke test without a network
+        id: build
+        run: |
+          python -B -m gateway.ci.build "$VERSION" \
+            "$RUNNER_TEMP/public/gateway/target/aarch64-unknown-linux-musl/release/apartment-gateway" \
+            --source "$GITHUB_SHA" --archive "$RUNNER_TEMP/gateway.tar" --result "$RUNNER_TEMP/build.json"
+          jq -er '"config=" + .config' "$RUNNER_TEMP/build.json" >> "$GITHUB_OUTPUT"
       - name: Gate the archive on secrets, vulnerabilities and OS support
         run: |
           python -B -m gateway.ci.scan "$RUNNER_TEMP/gateway.tar" "$RUNNER_TEMP/sbom.spdx.json" \

@@ -1,108 +1,160 @@
-"""Rehearse the pinned gateway image offline, without HA or published ports."""
+"""Rehearse the scratch gateway offline, without HA, host mounts or published ports."""
 
 import argparse
 import json
 import secrets
 import subprocess
+import tarfile
 import tempfile
+import time
 from contextlib import ExitStack
+from hashlib import sha256
 from pathlib import Path
 
-from scripts.display_image import BASE, build_release, local_docker
-from tests.gateway_lab import package_for
+from scripts.display_image import build_release, local_docker
+from scripts.display_package import build_package, default_preferences
 
-# The guest process owns only the test inputs and the viewer database. Run the
-# real CLI independently; after a forced stop the next image inherits the DB.
-GUEST = '''
-import json, os, socket, subprocess, sys, time
-from pathlib import Path
-from scripts.display_access import Access
+ORIGIN = 'https://display.example.test'
+ISOLATION = ['--pull=never', '--network=none', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges']
 
-version, files, previous = json.load(sys.stdin)
-assert json.loads(Path('release.json').read_bytes())['version'] == version
-assert os.getuid() == 10001 and not os.access('.', os.W_OK)
-os.umask(0o077)
-package = Path('/private/package')
-package.mkdir()
-for name, content in files.items():
-    (package / name).write_text(content)
-revision = json.loads(files['manifest.json'])['revision']
-Path('/private/token').write_text('fictional')
-cli = [sys.executable, '-EsB', '-m', 'scripts.display_gateway',
-       '--origin', 'https://display.example.test', '--socket', '/run/lan/display.sock',
-       '--database', '/state/viewers', '--package', str(package), '--revision', revision,
-       '--upstream', 'unix:///run/display-ha/ha.sock', '--token-file', '/private/token']
-worker = subprocess.Popen(cli)
-try:
-    with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(3)
-        deadline = time.monotonic() + 5
-        while True:
+
+def _package(path: Path, identity: str) -> str:
+    plan = (Path(__file__).with_name('fixtures') / 'display.svg').read_bytes()
+    key = 'd' + sha256(identity.encode()).hexdigest()[:12]
+    source = {
+        'version': 1, 'mode': 'live', 'plan_sha256': sha256(plan).hexdigest(),
+        'rooms': [{'id': 'one', 'name': 'Gallery'}],
+        'devices': [{'id': key, 'room': 'one', 'name': 'Lamp', 'audio': False}],
+        'bindings': [{'id': key, 'registry_id': identity, 'verified': True}],
+        'pins': [{'id': key, 'x': 0.24, 'y': 0.31}],
+    }
+    return build_package(source, plan, default_preferences(source), path)['revision']
+
+
+def _stage(docker: list[str], image: str, volume: str, uid: int, directories: list[Path]):
+    # No process runs in the staging container. Match both the archive and
+    # Docker's copy user, including directory owners, without host UID mapping.
+    def owner(member: tarfile.TarInfo):
+        member.uid = member.gid = uid
+        member.uname = member.gname = ''
+        return member
+
+    with tempfile.TemporaryFile() as stream:
+        with tarfile.open(fileobj=stream, mode='w') as archive:
+            for directory in directories:
+                archive.add(directory, arcname=directory.name, filter=owner)
+        stream.seek(0)
+        container = subprocess.check_output([
+            *docker, 'create', *ISOLATION, '--user', f'{uid}:{uid}', '-v', f'{volume}:/fixture', image,
+        ], text=True).strip()
+        try:
+            subprocess.run([*docker, 'cp', '-a', '-', f'{container}:/fixture'], stdin=stream, check=True)
+        finally:
+            subprocess.run([*docker, 'rm', container], check=True, stdout=subprocess.DEVNULL)
+
+
+def _exercise(docker: list[str], releases: list[tuple[str, str]]):
+    with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
+        root = Path(work).resolve()
+        state, private, clock = root / 'state', root / 'private', root / 'clock'
+        state.mkdir(mode=0o700)
+        private.mkdir(mode=0o700)
+        token = private / 'token'
+        token.write_text('fictional')
+        token.chmod(0o400)
+        clock.mkdir()
+        clock.chmod(0o755)
+        marker = clock / 'synchronized'
+        marker.touch()
+        marker.chmod(0o644)
+
+        packages = {}
+        for i, (image, version) in enumerate(dict.fromkeys(releases)):
+            config = json.loads(subprocess.check_output([*docker, 'image', 'inspect', image]))[0]['Config']
+            if (config['User'] != '10001:10001' or config['Entrypoint'] != ['/gateway']
+                    or config['Labels']['org.opencontainers.image.version'] != version):
+                raise ValueError('Unexpected gateway image or version')
+            path = root / f'package{i}'
+            packages[image] = path, _package(path, f'fictional{i}')
+
+        volume = subprocess.check_output([*docker, 'volume', 'create'], text=True).strip()
+        cleanup.callback(subprocess.run, [*docker, 'volume', 'rm', volume], check=True, stdout=subprocess.DEVNULL)
+        first = releases[0][0]
+        _stage(docker, first, volume, 10001, [state, private, *(path for path, _ in packages.values())])
+        _stage(docker, first, volume, 4242, [clock])
+
+        def mount(directory: Path, target: str, readonly=True):
+            options = f'type=volume,src={volume},volume-subpath={directory.name},dst={target},volume-nocopy'
+            return '--mount=' + options + (',readonly' if readonly else '')
+
+        retired = None
+        for step, (image, _) in enumerate(releases):
+            package, revision = packages[image]
+            container = subprocess.check_output([
+                *docker, 'create', *ISOLATION, '-e', 'TIMESYNC_UID=4242',
+                '--tmpfs=/run/lan:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=0700',
+                mount(state, '/state', readonly=False), mount(private, '/run/private'),
+                mount(package, '/package'), mount(clock, '/run/systemd/timesync'),
+                image, 'serve', ORIGIN, revision,
+            ], text=True).strip()
             try:
-                s.connect('/run/lan/display.sock')
-                break
-            except (ConnectionRefusedError, FileNotFoundError):
-                if worker.poll() is not None or time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.05)
-        s.sendall(b'GET /roster.json HTTP/1.1\\r\\nHost: display.example.test\\r\\nConnection: close\\r\\n\\r\\n')
-        assert s.makefile('rb').readline().startswith(b'HTTP/1.1 401 ')
-    operator = Access(Path('/state/viewers'))
-    if previous:
-        assert 'revocations=1 ' in operator.status('retired')
-        assert operator.redeem(previous) is None
-    else:
-        operator.issue('retired', 60)
-        operator.revoke('retired')
-    print(operator.issue('wall', 60))
-finally:
-    worker.terminate()
-    worker.wait(timeout=5)
-'''
+                subprocess.run([*docker, 'start', container], check=True, stdout=subprocess.DEVNULL)
+                retired = _viewers([*docker, 'exec', container, '/gateway'], retired, step + 1 < len(releases))
+            finally:
+                # Force the next release to reopen the same on-disk state after a hard stop.
+                subprocess.run([*docker, 'rm', '-f', container], check=True, stdout=subprocess.DEVNULL)
+
+
+def _viewers(cli: list[str], retired: str | None, switching: bool) -> str:
+    # Health succeeds only for an anonymous HTTP 401 on the protected roster.
+    deadline = time.monotonic() + 5
+    while subprocess.run([*cli, 'health', ORIGIN], capture_output=True, check=False, timeout=5).returncode:
+        if time.monotonic() >= deadline:
+            raise ValueError('Gateway failed anonymous denial check')
+        time.sleep(0.05)
+
+    def operator(*args: str):
+        return subprocess.run([*cli, *args], capture_output=True, text=True, check=True, timeout=5).stdout.strip()
+
+    def issue(viewer: str):
+        # Never print the grant or put it in another process's argument list.
+        if not operator('issue', viewer, '60') or ' pending=1 ' not in operator('status', viewer):
+            raise ValueError('Gateway failed to issue a pending grant')
+
+    if retired is None:
+        issue('retired')
+        operator('revoke', 'retired')
+    current = operator('status', 'retired')
+    if not current.startswith('clock=ok bound=1 pending=0 active=0 revocations=1 '):
+        raise ValueError('Gateway failed to retain a revocation')
+    # A package change must clear all pending grants, but not the original
+    # per-viewer revocation record, including its timestamp, even on rollback.
+    if (retired is not None and current != retired) or operator('status') != current:
+        raise ValueError('Gateway lost revocations or retained an obsolete grant')
+    if switching:
+        issue('wall')
+    return current
+
+
+def smoke(docker: list[str], image: str, version: str):
+    _exercise(docker, [(image, version)])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('wheel', type=Path)
+    parser.add_argument('binary', type=Path)
     args = parser.parse_args()
     docker = local_docker()
-    with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
-        root = Path(temp).resolve()
-        run = [*docker, 'run', '--rm', '--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
-               '--security-opt=no-new-privileges', '--entrypoint=python']
-
-        def volume():
-            name = subprocess.check_output([*docker, 'volume', 'create'], text=True).strip()
-            cleanup.callback(subprocess.run, [*docker, 'volume', 'rm', name], check=True, stdout=subprocess.DEVNULL)
-            return name
-
-        run.extend(['-v', f'{volume()}:/state'])
-        # A macOS bind mount can map files to the container user. Use a separate
-        # volume with a fictional non-root timesyncd owner, read-only to the gateway.
-        clock = f'{volume()}:/run/systemd/timesync'
-        run.extend(['-e', 'TIMESYNC_UID=4242'])
-        subprocess.run([*run, '-v', clock, '--cap-add=CHOWN', BASE, '-c',
-                        ('import os, pathlib; marker = pathlib.Path("/run/systemd/timesync/synchronized"); '
-                         'marker.touch(mode=0o644); os.chown(marker, int(os.environ["TIMESYNC_UID"]), -1); '
-                         'os.chmod("/state", 0o700); os.chown("/state", 10001, 10001)')], check=True)
-        run.extend(['-v', f'{clock}:ro', '-i'])
-        for directory in ('/run/lan', '/private'):
-            run.extend(['--tmpfs', f'{directory}:rw,nosuid,nodev,noexec,uid=10001,gid=10001,mode=0700'])
+    with ExitStack() as cleanup:
         releases = []
         nonce = secrets.randbelow(999999)
         for i in (1, 2):
             version = f'0.{nonce}.{i}'
-            image = build_release(version, BASE, args.wheel)['image']
+            image = build_release(version, args.binary)['image']
             cleanup.callback(subprocess.run, [*docker, 'image', 'rm', image], check=True, stdout=subprocess.DEVNULL)
-            fixture = root / f'fixture{i}'
-            fixture.mkdir(mode=0o700)
-            package = package_for(fixture, f'fictional{i}')
-            releases.append((image, version, {p.name: p.read_text() for p in package.iterdir()}))
-        pending = None
-        for image, version, files in [*releases, releases[0]]:
-            pending = subprocess.check_output([*run, image, '-EsB', '-c', GUEST], text=True,
-                                              input=json.dumps([version, files, pending]), timeout=15).strip()
-        print('Gateway image update and rollback passed')
+            releases.append((image, version))
+        _exercise(docker, [*releases, releases[0]])
+    print('Gateway image update and rollback passed')
 
 
 if __name__ == '__main__':

@@ -8,7 +8,12 @@ import sys
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 
-from websockets.exceptions import InvalidStatus, WebSocketException
+sys.path.insert(0, '/websockets.whl')
+from websockets.exceptions import (
+    ConnectionClosedError,
+    InvalidStatus,
+    WebSocketException,
+)
 from websockets.sync.client import connect
 from websockets.sync.server import unix_serve
 
@@ -21,7 +26,7 @@ def serve(ws):
     ws.send('{"type":"auth_required"}')
     assert json.loads(ws.recv(timeout=3)) == {'type': 'auth', 'access_token': 'fictional'}
     ws.send('{"type":"auth_ok"}')
-    for kind, result in [('config/area_registry/list', []), ('config/device_registry/list', []),
+    for kind, result in [('config/device_registry/list', []),
                          ('config/entity_registry/list', [{'id': 'lamp', 'entity_id': 'light.sample'}]),
                          ('subscribe_entities', None)]:
         request = json.loads(ws.recv(timeout=3))
@@ -67,6 +72,15 @@ def probe(mode):
             assert result.status == status, (path, result.status)
             assert result.getheader('Cache-Control') == 'no-store'
             data = result.read()
+            if path == '/':
+                assert result.headers.get_content_type() == 'text/html'
+                if 'Cookie' in headers:
+                    assert b'/client.js' in data and b'/pair.js' not in data
+                else:
+                    assert b'/pair.js' in data and b'/client.js' not in data
+                policy = {item.strip() for item in result.getheader('Content-Security-Policy', '').split(';')}
+                assert {"default-src 'none'", "script-src 'self'", "frame-ancestors 'none'",
+                        f"connect-src 'self' wss://{HOST}/v1"} <= policy
             if path == '/roster.json' and status == 200:
                 assert json.loads(data) == {
                     'version': 1, 'rooms': [{'id': 'one', 'name': 'Gallery'}],
@@ -78,9 +92,16 @@ def probe(mode):
         finally:
             http.close()
 
-    def stream(cookie):
-        return connect(f'wss://{HOST}/v1', origin=ORIGIN, ssl=context, proxy=None, open_timeout=4,
+    def stream(cookie, origin=ORIGIN):
+        return connect(f'wss://{HOST}/v1', origin=origin, ssl=context, proxy=None, open_timeout=4,
                        close_timeout=1, additional_headers={'Cookie': cookie})
+
+    def deny_stream(cookie, origin):
+        try:
+            with stream(cookie, origin):
+                raise AssertionError('Unauthorized WebSocket upgrade')
+        except InvalidStatus as error:
+            assert error.response.status_code == 403
 
     value = sys.stdin.readline().strip()
     pairing = mode in ('probe', 'ha-pair')
@@ -88,16 +109,13 @@ def probe(mode):
     assert re.fullmatch(r'[A-Za-z0-9_-]{22}' if pairing else session_format, value)
     if mode == 'revoked':
         get('/plan.svg', 401, {'Cookie': value})
-        try:
-            with stream(value):
-                raise AssertionError('Revoked viewer received a new stream')
-        except InvalidStatus as error:
-            assert error.response.status_code == 403
+        deny_stream(value, ORIGIN)
         return
     key = 'd' + sha256(b'lamp').hexdigest()[:12] if mode == 'probe' else os.environ['DISPLAY_KEY']
     missing = 'd' + sha256(b'missing').hexdigest()[:12]
     session = value
     if pairing:
+        get('/', 200, {})
         get('/plan.svg', 401, {})
         headers = {'Authorization': f'Pair {value}', 'Sec-Fetch-Site': 'same-origin'}
         get('/pair', 403, headers | {'Origin': 'https://console.lan.example.test'})
@@ -106,12 +124,21 @@ def probe(mode):
         session = cookie.partition(';')[0]
         assert re.fullmatch(session_format, session)
         get('/pair', 403, headers)
+        get('/', 200, {'Cookie': session})
+        deny_stream(session, 'https://console.lan.example.test')
         get('/plan.svg', 200, {'Cookie': session})
         get('/client.js', 200, {'Cookie': session})
         get('/bindings.json', 404, {'Cookie': session})
     get('/roster.json', 200, {'Cookie': session})
     with stream(session) as ws:
         _check_stream(ws, mode, key, missing)
+        if pairing:
+            ws.send('{"type":"command"}')
+            try:
+                ws.recv(timeout=4)
+                raise AssertionError('Unexpected message after client command')
+            except ConnectionClosedError:
+                assert ws.close_code == 1008
     if pairing:
         print(session)  # Captured by the lab parent only; never logged or passed on argv.
 

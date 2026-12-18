@@ -149,13 +149,13 @@ These are on-demand live config copies, not a scheduled backup or a transaction 
 
 ## Release the LAN gateway
 
-The **image is public; the dashboard stays private**. Only gateway code and locked dependencies belong in the image. Keep household data, artwork, runtime settings, tokens and GitHub credentials out of the build context, layers, logs and artifacts. Normal CI never publishes. A release does not deploy anything.
+The **image is public; the dashboard stays private**. The `scratch` image runs a single static Rust binary as a non-root user. Keep household data, artwork, runtime settings, tokens and GitHub credentials out of the build context, layers, logs and artifacts. Normal CI never publishes. A release does not deploy anything.
 
 ### Review and publish
 
 1. Review the exact commit at the tip of protected `main` in `raisedadead/homelab`, including the [workflow](../../.github/workflows/gateway-release.yml) and build inputs. Confirm the destination is `ghcr.io/raisedadead/apartment-gateway`. Stop if an unexpected package already exists. Get approval for that source, destination and a new version.
 2. In GitHub, choose **Actions → Gateway release → Run workflow**. Select **main**. Enter the new **version** (for example `0.1.0`, no `v`) and the independently reviewed commit as **source** (all 40 lowercase hex digits). Run the workflow. It checks both inputs before building and stops if `main` no longer matches `source`. If the branch moved, review and approve the new commit before trying again.
-3. The GitHub-hosted `ubuntu-24.04-arm` runner builds once and tests the Linux ARM64 image. Trivy checks for secrets, end-of-life software and vulnerabilities with a current database. Do not ignore findings. Only after a pass does the workflow push that same image with the version and `sha-<full commit>` tags using GitHub's built-in `GITHUB_TOKEN`. It uploads an SPDX software bill of materials (SBOM) and creates a GitHub provenance attestation for the pushed manifest digest.
+3. The GitHub-hosted `ubuntu-24.04-arm` runner builds once and smoke-tests the network-isolated ARM64 image with synthetic data. Require a healthy gateway, denial of anonymous reads and working viewer commands. Trivy checks for secrets, end-of-life software and vulnerabilities with a current database. Its SPDX software bill of materials (SBOM) must identify the required Rust dependencies at their locked versions. An empty inventory is a failure. Do not ignore findings. Only after a pass does the workflow push that same image with the version and `sha-<full commit>` tags using GitHub's built-in `GITHUB_TOKEN`. It uploads the SBOM and creates a GitHub provenance attestation for the pushed manifest digest.
 4. Require a successful run, review the SBOM and match the attested digest to the package version. Both tags must identify the same single ARM64 manifest. A tag or a push from a failed run is not a release. Never use a local publisher, signing key, extra account or personal access token.
 
 **If publication stops:** the workflow refuses to reuse either tag. Check both the version and `sha-<full commit>` tags. Retry the approved release manually only if neither exists and `main` still points to the reviewed commit. If either exists, treat the failed run as incomplete. Do not deploy it, delete or overwrite tags, or try to repair the release. Review and approve a new commit on protected `main` and dispatch a fresh version.
@@ -184,11 +184,13 @@ Add these fields alongside `gateway_build`:
 | `gateway_revision` | Verified private display package digest, not the container digest |
 | `gateway_timesync_uid` | Numeric owner of the target's synchronized clock marker |
 
-Keep the current and previous selections and their Compose hashes for recovery. Back up the private display packages and viewer state separately.
+Select a package containing only verified lights. The LAN viewer does not allow framing. Keep the current and previous selections and their Compose hashes for recovery. Back up the private display packages and viewer state separately.
 
 ### Plan, switch or recover
 
 Use an approved, backed-up host with a verified SSH key and Docker Compose. Provision the [private mounts](../../apps/apartment-dashboard/gateway/compose.yaml) and [HA relay](../../apps/apartment-dashboard/gateway/display-ha.socket) separately. `/var/lib/display` and `packages/` must be root-owned and not writable by others. The service user (UID 10001) owns `state/`, `packages/<revision>/` and `/run/lan` (0700), and `token` (0400). Keep both package revisions. If you replace the token, recreate the gateway container: the file bind mount still points to the old file.
+
+For the first LAN deployment, use an empty `state/` for the gateway's redb database. The gateway does not migrate the native direct TLS viewer's SQLite database. Keep it separate and [pair each browser](../../apps/apartment-dashboard/README.md#protected-read-only-viewer) after approved startup. Retain the LAN state through upgrades and rollback.
 
 Keep `/run/display-ha` root-owned (`0755`). Only the socket `/run/display-ha/ha.sock` belongs to UID:GID `10001:10001` (`0600`). Arrange for the runtime directories, relay and clock marker to be available after reboot. This play does not provision DNS, TLS, the proxy or HA.
 

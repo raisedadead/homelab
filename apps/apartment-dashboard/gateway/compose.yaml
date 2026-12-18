@@ -15,19 +15,8 @@ services:
     environment:
       TIMESYNC_UID: ${TIMESYNC_UID:?verified host systemd-timesyncd marker UID}
     command:
-      - --origin
+      - serve
       - ${DISPLAY_ORIGIN:?exact HTTPS origin}
-      - --socket
-      - /run/lan/display.sock
-      - --upstream
-      - unix:///run/display-ha/ha.sock
-      - --token-file
-      - /run/private/token
-      - --database
-      - /state/viewers
-      - --package
-      - /package
-      - --revision
       - ${DISPLAY_REVISION:?approved package digest}
     volumes:
       # Pre-create 0700 directories and 0400 token for 10001. Only the socket
@@ -63,16 +52,8 @@ services:
     healthcheck:
       test:
         - CMD
-        - python
-        - -EsB
-        - -c
-        - |
-          import socket, sys
-          with socket.socket(socket.AF_UNIX) as s:
-              s.settimeout(2)
-              s.connect('/run/lan/display.sock')
-              s.sendall(b'GET /roster.json HTTP/1.1\r\nHost: ' + sys.argv[1].removeprefix('https://').encode() + b'\r\nConnection: close\r\n\r\n')
-              sys.exit(not s.makefile('rb').readline().startswith(b'HTTP/1.1 401 '))
+        - /gateway
+        - health
         - ${DISPLAY_ORIGIN:?exact HTTPS origin}
       interval: 30s
       timeout: 4s

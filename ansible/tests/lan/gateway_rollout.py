@@ -1,5 +1,6 @@
 """Networkless deployment rehearsal. No GHCR, site inventory, systemd or household state."""
 
+import argparse
 import json
 import os
 import secrets
@@ -12,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import yaml
-from viewer import APP, BUILD, HERE, INIT
+from viewer import APP, HERE, INIT, build, guest_mounts, local_fixture, package
 
 sys.path.insert(0, str(HERE.parents[1]))
 from roles.apps.display_gateway.files import activate
@@ -38,7 +39,7 @@ def interrupt_before_readiness():
     """Only kill the disposable activation worker, never the caller or Docker."""
     class Interrupted(LocalImages):
         def run(self, *args, extra=None):
-            if args[0] == 'exec' and 'ready.py' in args:
+            if args[0] == 'exec' and args[2:4] == ('/gateway', 'ready'):
                 os.kill(os.getpid(), signal.SIGKILL)
             return super().run(*args, extra=extra)
 
@@ -48,46 +49,39 @@ def interrupt_before_readiness():
     activate.transact(request, Path(work) / 'compose.yaml', root=Path(work), docker=engine)
 
 
-def main(wheel):
-    # Resolve and validate the same local Unix socket as the release builder.
-    python = APP / '.venv/bin/python'
-    parts = subprocess.check_output([python, '-B', '-c',
-                                     'from scripts.display_image import local_docker; print(*local_docker(), sep="\\n")'],
-                                    cwd=APP, text=True).splitlines()
+def main(binary):
+    parts, fixture = local_fixture()
+    script, wheel = guest_mounts()
     project = 'gateway-lab-' + secrets.token_hex(5)
     docker = LocalImages(parts, project, {})
     with TemporaryDirectory(prefix=project) as temp, ExitStack() as cleanup:
         root = Path(temp).resolve()
         nonce = secrets.randbelow(999999)
         for number in (1, 2):
-            fixture = root / str(number)
-            fixture.mkdir(mode=0o700)
-            package = json.loads(subprocess.check_output([python, '-B', '-c', BUILD, fixture,
-                                                         f'0.{nonce}.{number}', wheel], cwd=APP))
-            image = package['image']
+            image = build(f'0.{nonce}.{number}', binary)
             cleanup.callback(docker.run, 'image', 'rm', '--no-prune', image)
             docker.images['ghcr.io/fixture/apartment-gateway@' + image] = image
         first, second = docker.images
         assert first != second
-        files = package['files']
+        files = package(root, 'lamp')
         revision = json.loads(files['manifest.json'])['revision']
         mounts = {'lan': '/run/lan', 'ha': '/run/display-ha', 'clock': '/run/systemd/timesync',
                   'token': '/run/private', 'package': '/package', 'state': '/state'}
         volumes = {}
         init = [*parts, 'run', '--rm', '--network=none', '--read-only', '--pull=never', '--user=0',
-                '--cap-drop=ALL', '--cap-add=CHOWN', '--entrypoint=python', '-i']
+                '--cap-drop=ALL', '--cap-add=CHOWN', '--security-opt=no-new-privileges', '-i']
         for key, path in (mounts | {'clock': '/clock', 'token': '/token'}).items():
             name = docker.run('volume', 'create').decode().strip()
             cleanup.callback(docker.run, 'volume', 'rm', name)
             volumes[key] = {'external': True, 'name': name}
             init.extend(['-v', f'{name}:{path}'])
         docker.volumes = [item['name'] for item in volumes.values()]
-        subprocess.run([*init, image, '-IB', '-c', INIT], input=json.dumps(files), text=True, check=True)
-        peer = docker.run('run', '--detach', '--network=none', '--read-only', '--cap-drop=ALL',
-                          '--pull=never', '--security-opt=no-new-privileges',
-                          '-v', f'{HERE}/viewer_guest.py:/opt/display/fixture.py:ro',
-                          '-v', f'{volumes["ha"]["name"]}:/run/display-ha',
-                          '--entrypoint=python', image, '-EsB', '-m', 'fixture', 'serve').decode().strip()
+        subprocess.run([*init, fixture, 'python', '-IB', '-c', INIT], input=json.dumps(files), text=True, check=True)
+        peer_args = ['--network=none', '--read-only', '--cap-drop=ALL', '--pull=never', '--log-driver=none',
+                     '--security-opt=no-new-privileges', '--user=10001:10001',
+                     '-v', f'{volumes["ha"]["name"]}:/run/display-ha']
+        peer = docker.run('run', '--detach', *peer_args, '-v', script, '-v', wheel,
+                          fixture, 'python', '-IB', '/fixture.py', 'serve').decode().strip()
         cleanup.callback(docker.run, 'container', 'rm', '--force', peer)
         config = yaml.safe_load((APP / 'gateway/compose.yaml').read_text())
         service = config['services']['display']
@@ -158,10 +152,7 @@ def main(wheel):
         assert recovered == initial
         running(recovered, first)
         # SIGTERM leaves the stopped peer's socket in its disposable volume.
-        docker.run('run', '--rm', '--pull=never', '--network=none', '--cap-drop=ALL',
-                   '--read-only', '-v', f'{volumes["ha"]["name"]}:/run/display-ha',
-                   '--entrypoint=python', image, '-IB', '-c',
-                   "from pathlib import Path; Path('/run/display-ha/ha.sock').unlink(missing_ok=True)")
+        docker.run('run', '--rm', *peer_args, fixture, 'rm', '-f', '/run/display-ha/ha.sock')
         docker.run('container', 'start', peer)
         assert not change('plan', b, initial['current']).get('pending')
         upgraded = change('deploy', b, initial['current'])
@@ -176,4 +167,6 @@ def main(wheel):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]).resolve(strict=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('binary', type=Path)
+    main(parser.parse_args().binary.resolve(strict=True))

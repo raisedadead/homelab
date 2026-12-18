@@ -333,7 +333,7 @@ class GatewayActivation(unittest.TestCase):
         self.assertIn(('container', 'rm', '--force', trial['Id']), self.engine.calls)
         active = self.engine.existing_item
         self.assertNotEqual(active['Id'], trial['Id'])
-        self.assertIn(('exec', active['Id'], 'python', '-EsB', 'ready.py', self.first['origin']), self.engine.calls)
+        self.assertIn(('exec', active['Id'], '/gateway', 'ready', self.first['origin']), self.engine.calls)
         self.assertEqual(active['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
         self.assertNotIn('pending', self.run_action(self.first, 'a', action='plan'))
 
@@ -471,6 +471,8 @@ class GatewayActivation(unittest.TestCase):
     def test_rejects_unpinned_references_invalid_origins_and_untrusted_clock(self):
         for change in [{'image': 'ghcr.io/example/apartment-gateway:latest'}, {'image': self.first['image'] + '\n'},
                        {'origin': 'https://display.example.test/path'}, {'origin': 'https://a:b@example.test'},
+                       {'origin': 'https://display.example.test:8443'}, {'origin': 'https://127.0.0.1'},
+                       {'origin': 'https://display'}, {'origin': 'https://display.1test'},
                        {'timesync_uid': True}, {'timesync_uid': 10001}, {'revision': '../state'}, {'other': 'value'}]:
             with self.subTest(change=change), self.assertRaises(activate.ActivationError):
                 self.run_action(self.first | change, 'a', action='plan')

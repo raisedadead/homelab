@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -56,9 +57,26 @@ def _require_inventory(raw: bytes) -> None:
         raise ValueError('Expected a nonempty SPDX document')
     version, packages = document.get('spdxVersion'), document.get('packages')
     if (not isinstance(version, str) or not re.fullmatch(r'SPDX-2\.[0-9]+', version)
-            or not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages)
-            or not any(p.get('name') == 'websockets' and p.get('versionInfo') == '15.0.1' for p in packages)):
-        raise ValueError('Expected an SPDX 2.x inventory with websockets 15.0.1')
+            or not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages)):
+        raise ValueError('Expected an SPDX 2.x package inventory')
+
+    # Scratch has no distribution packages. Require Trivy to recover runtime
+    # crates from the auditable binary, not just the image or executable name.
+    # The full lock also contains dev, build and other targets' dependencies.
+    with Path(__file__).resolve().parents[1].joinpath('Cargo.lock').open('rb') as lock:
+        locked = tomllib.load(lock)['package']
+    for name in ('axum', 'tokio', 'tungstenite', 'redb', 'roxmltree'):
+        # Axum and the HA client can link different tungstenite versions.
+        versions = {p['version'] for p in locked if p['name'] == name}
+        found = set()
+        for package in packages:
+            if package.get('name') == name:
+                crate_version = package.get('versionInfo')
+                if not isinstance(crate_version, str):
+                    raise ValueError(f'Invalid {name} version in the Rust binary inventory')
+                found.add(crate_version)
+        if not versions or versions != found:
+            raise ValueError(f'Expected locked {name} in the Rust binary inventory')
 
 
 def scan(archive: Path, sbom: Path, *, trivy: Path | None = None, cache_dir: Path | None = None) -> None:

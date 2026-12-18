@@ -43,6 +43,27 @@ jobs:
             python3 -B -m unittest discover -s tests/lan -p "$suite.py"
           done
 
+  gateway-rust:
+    needs: leaks
+    runs-on: ubuntu-24.04-arm
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.1'
+      TARGET: aarch64-unknown-linux-musl
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check and test the locked gateway on ARM64
+        working-directory: apps/apartment-dashboard/gateway
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" \
+            --component rustfmt,clippy --no-self-update
+          cargo fmt --check
+          cargo fetch --locked --target "$TARGET"
+          cargo clippy --locked --offline --target "$TARGET" --all-targets -- -D warnings
+          cargo test --locked --offline --target "$TARGET"
+
   tofu-fmt:
     runs-on: ubuntu-latest
     steps:

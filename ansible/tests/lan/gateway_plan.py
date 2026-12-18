@@ -9,26 +9,12 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from viewer import APP, local_fixture
+
 ANSIBLE = Path(__file__).resolve().parents[2]
-APP = ANSIBLE.parent / 'apps/apartment-dashboard'
 TARGET = 'gateway-fixture'
 HOST = 'first.example.test'
 BUILD = {'source': 'a' * 40, 'image': 'ghcr.io/raisedadead/apartment-gateway@sha256:' + 'b' * 64}
-
-
-def local_image():
-    # Use the builder's actual digest and local Unix socket policy, not a tag or a second pin.
-    command = 'from scripts.display_image import BASE, local_docker; print(BASE, *local_docker(), sep="\\n")'
-    base, *docker = subprocess.check_output([APP / '.venv/bin/python', '-B', '-c', command],
-                                            cwd=APP, text=True).splitlines()
-    executable = shutil.which(docker[0])
-    if not executable:
-        raise FileNotFoundError('Local Docker CLI required')
-    docker[0] = executable
-    image, = json.loads(subprocess.check_output([*docker, 'image', 'inspect', base]))
-    if (image['Os'], image['Architecture']) != ('linux', 'arm64'):
-        raise ValueError('Expected the cached Linux ARM64 Python base')
-    return docker, base
 
 
 # Run the activation tests' engine inside the guest. Persist its one container
@@ -76,7 +62,7 @@ else:
 _DOCKER = '#!/usr/bin/python3 -IB\n' + _ENGINE + '''
 assert sys.argv[1:3] == ['--host', 'unix:///var/run/docker.sock']
 args = sys.argv[3:]
-assert args[0] in ('container', 'image', 'compose')  # In particular, never exec ready.py.
+assert args[0] in ('container', 'image', 'compose')  # Recovery must not require the live feed.
 if args[0] == 'compose':
     assert os.environ['DISPLAY_IMAGE_SHA256'] == current['image'].split(':')[1]
     assert args[args.index('-f') + 1] == str(activate.ROOT / 'releases' / activate.fingerprint(current) / 'compose.yaml')
@@ -280,7 +266,11 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
 
 
 def main():
-    docker, base = local_image()
+    docker, base = local_fixture()
+    executable = shutil.which(docker[0])
+    if not executable:
+        raise FileNotFoundError('Local Docker CLI required')
+    docker[0] = executable
     with TemporaryDirectory(prefix='gateway-plan-') as temp:
         container = subprocess.check_output(
             [*docker, 'run', '--detach', '--rm', '--network=none', '--pull=never', '--platform=linux/arm64',

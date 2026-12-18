@@ -12,7 +12,6 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
-from urllib.parse import urlsplit
 
 ROOT = Path('/var/lib/display')
 NONE = 'none'
@@ -56,9 +55,7 @@ def fingerprint(release):
     uid = release['timesync_uid']
     require(type(uid) is int and 0 <= uid < 2**32 - 1 and uid != 10001)
     origin = release['origin']
-    require(matches(rf'https://{LABEL}(?:\.{LABEL})*(?::[1-9][0-9]{{0,4}})?', origin))
-    parsed = urlsplit(origin)
-    require(len(parsed.hostname) <= 253 and parsed.port != 443)
+    require(matches(rf'https://(?:{LABEL}\.)+(?=[a-z]){LABEL}', origin) and len(origin) <= len('https://') + 253)
     return sha256(encode(release)).hexdigest()
 
 
@@ -275,7 +272,7 @@ class Docker:
         if verify_feed:
             # Health's 401 proves isolation, not functional HA access. Only a
             # new promotion needs the live feed; restoration must work offline.
-            self.run('exec', item.cid, 'python', '-EsB', 'ready.py', release['origin'])
+            self.run('exec', item.cid, '/gateway', 'ready', release['origin'])
             require(self.container({str(path)}) == item, 'Gateway changed during readiness verification')
         self._enable_restart(item.cid)
 

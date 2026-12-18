@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+import tomllib
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,13 +18,32 @@ from gateway.ci.scan import (
 )
 
 
+def inventory_fixture():
+    with Path(__file__).resolve().parents[1].joinpath('Cargo.lock').open('rb') as lock:
+        locked = tomllib.load(lock)['package']
+    packages = [{'name': 'gateway'}]
+    for crate in locked:
+        if crate['name'] in ('axum', 'tokio', 'tungstenite', 'redb', 'roxmltree'):
+            packages.append({'name': crate['name'], 'versionInfo': crate['version']})
+    return {'spdxVersion': 'SPDX-2.3', 'packages': packages}
+
+
 class ScanPolicy(unittest.TestCase):
-    def test_inventory_requires_locked_package_in_unambiguous_spdx(self):
-        package = {'name': 'websockets', 'versionInfo': '15.0.1'}
-        inventory = {'spdxVersion': 'SPDX-2.3', 'packages': [package]}
-        for change in ({'spdxVersion': 'SPDX-3.0'}, {'packages': []}, {'packages': [package, None]},
-                       {'packages': [package | {'name': 'other'}]},
-                       {'packages': [package | {'versionInfo': '15.0.0'}]}):
+    def test_inventory_requires_locked_runtime_crates(self):
+        inventory = inventory_fixture()
+        packages = inventory['packages']
+        _require_inventory(json.dumps(inventory).encode())
+        for crate in packages[1:]:
+            others = [p for p in packages if p != crate]
+            wrong = crate | {'versionInfo': '0.0.0'}
+            for changed in (others, [*others, wrong], [*packages, wrong]):
+                with self.subTest(crate=crate, packages=changed), self.assertRaises(ValueError):
+                    _require_inventory(json.dumps(inventory | {'packages': changed}).encode())
+
+    def test_inventory_requires_unambiguous_spdx(self):
+        inventory = inventory_fixture()
+        for change in ({'spdxVersion': 'SPDX-3.0'}, {'packages': []},
+                       {'packages': [*inventory['packages'], None]}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 _require_inventory(json.dumps(inventory | change).encode())
         for raw in (b'{}', b'[]', b'null', b'{"packages":[],' + json.dumps(inventory).encode()[1:]):
@@ -97,7 +117,11 @@ fi
         with self.assertRaisesRegex(ValueError, 'Invalid SPDX'):
             scan(self.archive, self.sbom, trivy=executable, cache_dir=cache)
         self.assertFalse(self.sbom.exists())
-        data = b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"websockets","versionInfo":"15.0.1"}]}'
+        self.archive.write_bytes(b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"gateway"}]}')
+        with self.assertRaisesRegex(ValueError, 'Rust binary inventory'):
+            scan(self.archive, self.sbom, trivy=executable, cache_dir=cache)
+        self.assertFalse(self.sbom.exists())
+        data = json.dumps(inventory_fixture()).encode()
         self.archive.write_bytes(data)
         with patch.dict('os.environ', TRIVY_SKIP_FILES='*'):
             main([str(self.archive), str(self.sbom), '--trivy', str(executable), '--cache-dir', str(cache)])

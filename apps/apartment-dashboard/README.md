@@ -65,12 +65,14 @@ The test uses loopback HTTPS and isolated HA with fictional lights. It opens the
 
 From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. The one-client test runs DNS and HTTPS on the same isolated address, with no upstream resolver or real dashboard. The lab uses the Ansible virtualenv, local Unbound and `dig`, and the cached Docker images pinned in [the LAN tests](../../ansible/tests/lan/). It does not publish ports, change your resolver or issue public certificates.
 
-With the pinned Python Alpine image cached locally and `WHEEL` set to the absolute path of the locked `websockets` 15.0.1 pure Python wheel, run these from the repository root:
+Build the gateway locally with Rust 1.100.1, the `aarch64-unknown-linux-musl` target installed, `cargo-auditable` 0.7.8 and the locked crates cached. The LAN tests also use a cached Python Alpine image and `.scratchpad/lan-cache/websockets-15.0.1-py3-none-any.whl` for test fixtures only. Neither ships in the gateway. From the repository root, run these in order:
 
 ```sh
-ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$WHEEL"
-ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$WHEEL" --home-assistant
-(cd apps/apartment-dashboard && .venv/bin/python -B -m tests.gateway_container "$WHEEL")
+(cd apps/apartment-dashboard/gateway && cargo auditable build --locked --release --target aarch64-unknown-linux-musl)
+BINARY="$PWD/apps/apartment-dashboard/gateway/target/aarch64-unknown-linux-musl/release/apartment-gateway"
+ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$BINARY"
+ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$BINARY" --home-assistant
+(cd apps/apartment-dashboard && .venv/bin/python -B -m tests.gateway_container "$BINARY")
 ```
 
 Both `viewer.py` commands pair an HTTPS/WSS client through Caddy to the [network-isolated gateway](gateway/compose.yaml). The default uses a fictional HA socket. `--home-assistant` runs the cached `homeassistant/home-assistant:2026.12.2` image with invented lights and a temporary Unix relay to HA on loopback. It checks that only the allowed light appears, that an unavailable light differs from a lost feed, and that readings resume after HA token replacement and a rename without pairing again.
@@ -81,17 +83,17 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter a new **version** such as `0.1.0` and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds and scans the code-only image once, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
+Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter a new **version** such as `0.1.0` and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds once, smoke-tests and scans the image, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
 
 The first push creates a private package. Review all contents before the one-time, irreversible switch to public. Verify anonymous access by digest. Only a separately approved deploy checks GitHub provenance on the Mac and stages the image on the Pi. No registry account, personal token or local signing key is needed. Runtime data stays private. Recovery and rollback work offline.
 
-From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database. This does not publish or attest a release.
+From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database and the matching `gateway/Cargo.lock`. The SBOM must show the required Rust crates at their locked versions. This does not publish or attest a release.
 
 With the same cached inputs as above, run these from the repository root:
 
 ```sh
 ansible/.venv/bin/python -B ansible/tests/lan/gateway_plan.py
-ansible/.venv/bin/python -B ansible/tests/lan/gateway_rollout.py "$WHEEL"
+ansible/.venv/bin/python -B ansible/tests/lan/gateway_rollout.py "$BINARY"
 ```
 
 The first runs Ansible against a disposable container, rejects stale approvals and recovers an interrupted upgrade without credentials. The second uses temporary Docker volumes and a fictional HA peer to check the Compose switch, an unhealthy candidate, a controller killed before promotion, offline recovery before any rollback version exists, rollback with the peer stopped and recovery of a stopped container. Neither exercises GHCR, real credentials, live host mounts or your network.
@@ -110,11 +112,23 @@ On a separately approved and provisioned host, `deploy ROOT RELEASE` and `rollba
 
 ### Protected read-only viewer
 
-The gateway is separate from `make display-preview`. It needs a verified registry allowlist, synchronized time on Linux and a dedicated read-only HA token file. Direct HTTPS also needs a private TLS key and certificate and binds loopback by default. Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. Never forward it to the internet. Use different same-site HTTPS hosts for the viewer and HA. Framing is disabled unless `--parent` names the exact HA origin.
+Both viewer services are separate from `make display-preview`. They need a verified registry allowlist, synchronized time on Linux and a dedicated read-only HA token file. Never forward either service to the internet. After approved startup, choose a different opaque `VIEWER` name per browser and a grant lifetime in `SECONDS`. Open the display directly and enter the private five-minute code once.
 
-After approved startup, run `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS` locally on the gateway. Choose a different opaque viewer name for each browser. Open the display directly and enter the five-minute code once. A separate HA Webpage dashboard can then point to the same URL with sandboxing enabled. If cookies are blocked, use the direct URL. Keep the native Home dashboard for editing and fallback.
+**LAN gateway:** Caddy serves HTTPS. The gateway shows only the lights in the approved package and denies framing. On the host, set `CONTAINER` to the running gateway container name. Issue a code, check grants or revoke a viewer with:
 
-Use `status` or `revoke VIEWER` in place of `issue …`. Changing the roster, drawing or origins also requires pairing again. In the browser console, `displayHealth()` shows the client version, visible page, connection and seconds since the last snapshot. This is not proof that a physical screen is lit.
+```sh
+docker exec "$CONTAINER" /gateway issue VIEWER SECONDS
+docker exec "$CONTAINER" /gateway status [VIEWER]
+docker exec "$CONTAINER" /gateway revoke VIEWER
+```
+
+Omit `VIEWER` from `status` to list all grants. Pair again after any HTTPS origin or private package revision change, including rollback.
+
+**Native Python direct TLS only:** Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. This service needs its own private TLS key and certificate and binds loopback by default. Run `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS` locally, or replace `issue …` with `status` or `revoke VIEWER`. Changing the roster, drawing or origins requires pairing again.
+
+Only the native service supports embedding. Use different same-site HTTPS hosts for the viewer and HA. Set `--parent` to the exact HA origin to allow a sandboxed HA Webpage dashboard to show the paired URL. If cookies are blocked, use the direct URL. Keep the native Home dashboard for editing and fallback.
+
+In the browser console, `displayHealth()` shows the client version, visible page, connection and seconds since the last snapshot. This is not proof that a physical screen is lit.
 
 ## Run on macOS
 
