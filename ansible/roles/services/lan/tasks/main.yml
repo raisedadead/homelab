@@ -1,0 +1,16 @@
+---
+- name: Require explicit local policy input and output paths
+  ansible.builtin.assert:
+    that:
+      - ansible_connection == 'local'
+      - lan_inventory is defined and lan_inventory is abs
+      - lan_revision is defined and lan_revision is abs
+
+- name: Render a validated immutable LAN policy revision
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ role_path }}/render.py"
+      - "{{ lan_inventory }}"
+      - "{{ lan_revision }}"
+  changed_when: true

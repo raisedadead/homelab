@@ -1,0 +1,34 @@
+{
+	admin unix//tmp/caddy-admin.sock
+	persist_config off
+	auto_https off
+	ocsp_stapling off
+	servers {
+		protocols h1 h2
+		strict_sni_host
+	}
+}
+
+https://:443 {
+	bind {{ lan.address }}
+	tls /certs/tls.crt /certs/tls.key
+
+	route {
+		# No proxy precedes this listener. Caddy supplies the upstream forwarding headers.
+{% for field in ['Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-Forwarded-Port', 'X-Real-IP'] %}
+		@spoof{{ loop.index }} header {{ field }} *
+		respond @spoof{{ loop.index }} 400
+{% endfor %}
+
+{% set household = lan.clients.household + lan.clients.admin %}
+{% set sources = {'display': lan.clients.restricted + household, 'household': household, 'admin': lan.clients.admin} %}
+{% for service in lan.services %}
+		@service{{ loop.index }} {
+			host {{ service.label }}.{{ lan.zone }}
+			remote_ip {{ sources[service.access] | join(' ') }}
+		}
+		reverse_proxy @service{{ loop.index }} {{ service.backend }}
+{% endfor %}
+		respond 403
+	}
+}

@@ -1,0 +1,9 @@
+---
+# Render a new revision on the controller only. Never run against the site inventory.
+- name: Prepare local DNS and HTTPS policy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  roles:
+    - role: services/lan

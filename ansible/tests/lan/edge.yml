@@ -1,0 +1,72 @@
+---
+x-sandbox: &sandbox
+  pull_policy: never
+  user: '10001:10001'
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+
+x-node: &node
+  <<: *sandbox
+  image: node:24.22.2-alpine@sha256:a34ab6d7f6f4813f4d0c5469d74685604b962fbdbf5793a7bc7b4998ecb867c8
+  entrypoint: [node, /edge.mjs]
+
+services:
+  edge:
+    <<: *sandbox
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    cap_add: [NET_BIND_SERVICE]
+    tmpfs: [/tmp, /data, /config]
+    volumes:
+      - ${LAB:?}/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${LAB:?}/certs:/certs:ro
+      - socket:/run/lan:ro
+    networks:
+      front:
+        ipv4_address: 172.29.71.2
+      back:
+        ipv4_address: 172.29.72.2
+    healthcheck:
+      test: ['CMD-SHELL', 'test -S /tmp/caddy-admin.sock']
+      interval: 1s
+  upstream:
+    <<: *node
+    command: [serve]
+    volumes:
+      - ./edge.mjs:/edge.mjs:ro
+      - socket:/run/lan
+    networks:
+      back:
+        ipv4_address: 172.29.72.4
+    healthcheck:
+      test: ['CMD-SHELL', 'test -S /run/lan/display.sock']
+      interval: 1s
+  client:
+    <<: *node
+    volumes:
+      - ./edge.mjs:/edge.mjs:ro
+      - ${LAB:?}/ca.crt:/ca.crt:ro
+    networks:
+      front:
+        ipv4_address: ${CLIENT_IP:-172.29.71.33}
+
+volumes:
+  socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: uid=10001,gid=10001,mode=0700
+
+networks:
+  front:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config: [{subnet: 172.29.71.0/24}]
+  back:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+    ipam:
+      config: [{subnet: 172.29.72.0/24}]

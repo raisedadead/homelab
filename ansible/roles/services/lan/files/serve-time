@@ -1,0 +1,10 @@
+#!/bin/sh
+# systemd-timesyncd creates this marker in /run after it synchronizes this boot.
+# The container may serve the host clock but must never set it.
+set -eu
+marker=/run/systemd/timesync/synchronized
+if [ ! -f "$marker" ] || [ "$(stat -c %u "$marker")" != 0 ] || [ "$(date +%s)" -lt 1735689600 ]; then
+    echo 'Waiting for a trusted host clock' >&2
+    exit 1
+fi
+exec /usr/sbin/ntpd -n -l -w

@@ -1,0 +1,56 @@
+server:
+    # Foreground container; the runtime supplies the unprivileged user.
+    do-daemonize: no
+    chroot: ""
+    directory: "/"
+    username: ""
+    pidfile: ""
+    use-syslog: no
+    log-queries: no
+    log-replies: no
+
+    interface: {{ lan.address }}
+    port: 53
+    do-ip6: no
+    do-tcp: yes
+    do-udp: yes
+    access-control: 0.0.0.0/0 refuse
+    access-control: 127.0.0.0/8 refuse
+{% for group, networks in lan.clients.items() %}
+{% for network in networks %}
+    access-control: {{ network }} {{ 'refuse_non_local' if group == 'restricted' else 'allow' }}
+    access-control-view: {{ network }} lan
+{% endfor %}
+{% endfor %}
+
+    msg-cache-size: 4m
+    rrset-cache-size: 8m
+    cache-min-ttl: 0
+    cache-max-ttl: 3600
+    cache-max-negative-ttl: 60
+    serve-expired: no
+
+    # DS at a zone cut is normally sought in the parent. Refuse any such
+    # fall-through from the local view rather than asking a public resolver.
+    local-zone: "{{ lan.zone }}." always_refuse
+    local-zone: "{{ lan.legacy }}." always_refuse
+
+view:
+    name: "lan"
+    view-first: yes
+    local-zone: "{{ lan.zone }}." static
+    local-data: "{{ lan.zone }}. 60 IN SOA {{ lan.host }}.{{ lan.zone }}. hostmaster.{{ lan.zone }}. 1 3600 600 86400 60"
+    local-data: "{{ lan.zone }}. 60 IN NS {{ lan.host }}.{{ lan.zone }}."
+    local-data: "{{ lan.host }}.{{ lan.zone }}. 60 IN A {{ lan.address }}"
+{% for service in lan.services %}
+    local-data: "{{ service.label }}.{{ lan.zone }}. 60 IN A {{ lan.address }}"
+{% endfor %}
+    local-zone: "{{ lan.legacy }}." static
+    local-data: "{{ lan.legacy }}. 60 IN A {{ lan.address }}"
+
+forward-zone:
+    name: "."
+    forward-first: no
+{% for address in lan.forwarders %}
+    forward-addr: {{ address }}
+{% endfor %}

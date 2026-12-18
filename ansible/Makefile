@@ -68,6 +68,10 @@ apps: ## Deploy applications
 site: ## Full site deployment
 	ansible-playbook playbooks/site.yml -i inventories/$(SITE)/hosts.yml
 
+.PHONY: lan-lab
+lan-lab: ## Rehearse local DNS, time and HTTPS with fictional services
+	@tests/lan/rehearse
+
 .PHONY: lint
 lint: ## Run ansible-lint on playbooks
 	ansible-lint playbooks/
