@@ -33,6 +33,18 @@ def config_digest(path: Path) -> str:
     return 'sha256:' + sha256(raw).hexdigest()
 
 
+RUNTIME_CHECK = '''
+import sqlite3, websockets
+from importlib.util import find_spec
+from pathlib import Path
+
+assert find_spec('pip') is None and find_spec('ensurepip') is None
+assert not any(Path('/usr/local/bin').glob('pip*'))
+for executable in ('/bin/busybox', '/bin/sh', '/usr/bin/ssl_client'):
+    assert not Path(executable).exists() and not Path(executable).is_symlink(), executable
+'''
+
+
 def smoke(docker: list[str], image: str, version: str):
     from scripts.display_image import BASE
     from tests.gateway_container import GUEST
@@ -53,7 +65,8 @@ def smoke(docker: list[str], image: str, version: str):
             package = package_for(Path(work).resolve(), 'fictional')
             files = {p.name: p.read_text() for p in package.iterdir()}
         # Reuse the networkless CLI, 401 and revocation fixture. Discard its one-use grant.
-        subprocess.run([*run, '-v', f'{clock}:ro', '-e', 'TIMESYNC_UID=0', '-i', image, '-EsB', '-c', GUEST],
+        subprocess.run([*run, '-v', f'{clock}:ro', '-e', 'TIMESYNC_UID=0', '-i', image, '-EsB', '-c',
+                        RUNTIME_CHECK + GUEST],
                        input=json.dumps([version, files, None]), text=True, stdout=subprocess.DEVNULL,
                        check=True, timeout=20)
     finally:
