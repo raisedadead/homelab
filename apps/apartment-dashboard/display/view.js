@@ -1,10 +1,10 @@
 import { icon } from '../shared/ui.js';
 import { createPages, element, label, link } from './pages.js';
 
-export function createView(root, roster, planUrl = '/plan.svg') {
+export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   const listeners = new AbortController();
   const { signal } = listeners;
-  const pages = createPages(roster, planUrl, signal);
+  const pages = createPages(roster, planUrl, signal, widgets);
   const { routes, firstRoom, panel, strip } = pages;
   const theme = document.documentElement.dataset;
   const toggle = element('button', 'theme');
@@ -87,9 +87,11 @@ export function createView(root, roster, planUrl = '/plan.svg') {
     root.dataset.view = view;
     theme.scheme = view === 'overview' ? 'daylight' : 'atlas';
     pages.select(current);
+    widgets?.select(current);
     if (view === 'overview') {
       document.title = originalTitle;
       pages.tools.append(toggle);
+      if (widgets) pages.tools.append(widgets.scenarios);
       page.replaceChildren(node);
     } else {
       const parent = visits[index - 1].target;
@@ -104,6 +106,7 @@ export function createView(root, roster, planUrl = '/plan.svg') {
       // Browser history can retain titles: don't put household labels there.
       document.title = `${view === 'device' ? 'Device' : view === 'plan' ? 'Rooms' : 'All devices'} · ${originalTitle}`;
       if (!switching) {
+        if (widgets) bar.append(widgets.scenarios);
         bar.append(toggle);
         page.replaceChildren(bar, node);
       }
@@ -120,6 +123,7 @@ export function createView(root, roster, planUrl = '/plan.svg') {
     activity();
   }
   function reset() {
+    widgets?.cancel();
     session = crypto.randomUUID();
     visits.length = 0;
     visits.push({ target: routes.get('overview') });
@@ -181,7 +185,7 @@ export function createView(root, roster, planUrl = '/plan.svg') {
     delete theme.scheme;
   };
   // Only fresh links can open a private page, never a reload or restored tab.
-  const initial = !history.state && !document.hidden && routes.get(location.hash.slice(1));
+  const initial = !history.state && !document.hidden && routes.get(location.hash.slice(1) || widgets?.start);
   updateClock();
   reset();
   if (initial && initial !== current) {

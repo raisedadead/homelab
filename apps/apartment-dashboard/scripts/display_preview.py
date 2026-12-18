@@ -78,9 +78,20 @@ def fixture():
     # Radio and path lights deliberately have no marker.
     pins = [{'id': devices[i]['id'], 'x': x, 'y': y}
             for i, x, y in [(0, .17, .28), (1, .36, .74), (3, .76, .25), (4, .74, .76)]]
+    # Match the three interiors in tests/fixtures/display.svg, excluding walls.
+    def region(left, top, right, bottom):
+        return [[[x / 800, y / 500] for x, y in (
+            (left, top), (right, top), (right, bottom), (left, bottom),
+        )]]
+
+    regions = {
+        devices[0]['room']: region(31, 31, 414, 469),
+        devices[3]['room']: region(426, 31, 769, 238),
+        devices[4]['room']: region(426, 250, 769, 469),
+    }
     return json.dumps({
         'version': 1, 'rooms': [{'id': key, 'name': name} for key, name in roster.room_names.items()],
-        'devices': devices, 'plan': {'pins': pins},
+        'devices': devices, 'plan': {'pins': pins, 'layers': {'regions': regions, 'spill': {}}},
     }), frames
 
 

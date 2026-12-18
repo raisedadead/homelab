@@ -80,6 +80,21 @@ class DisplayPackageTest(unittest.TestCase):
         self.assertEqual(load_package(restored), (original, PLAN))
         self.assertEqual(encode(self.prefs), saved)
 
+    def test_focus_and_spill_follow_room_keys_not_pin_order(self):
+        region = [[[0, 0], [0.5, 0], [0.5, 1], [0, 1]]]
+        layers = {'regions': {'a': region}, 'spill': {}}
+        self.source['layers'] = layers
+        self.prefs.update(rooms=[{'id': 'b'}], pins=[{'id': 'arc', 'x': .4, 'y': .8}])
+        build_package(self.source, PLAN, self.prefs, self.output)
+        roster, art, _ = load_preview_package(self.output)
+        self.assertEqual(roster['plan'], {'layers': layers, 'pins': self.prefs['pins']})
+        self.assertEqual(art, PLAN)
+        for invalid in ({'b': region}, {'a': [[[0, 0], [1, 1], [0, 1.5]]]},
+                        {'a': [[[0, 0], [1, 0], [True, 1]]]}, {'a': []}):
+            layers['spill'] = invalid
+            with self.assertRaises(ValueError):
+                build_package(self.source, PLAN, self.prefs, self.root / 'rejected')
+
     def test_invalid_ambiguous_and_removed_marks_keep_list_entries(self):
         for index, mark in enumerate([{'id': 'arc', 'x': 0.3, 'y': 0.4},
                                       {'id': 'disc', 'x': 0.1, 'y': 0.7}]):

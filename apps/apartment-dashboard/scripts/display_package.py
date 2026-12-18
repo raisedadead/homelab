@@ -241,10 +241,32 @@ def default_preferences(source: dict) -> dict:
             'rooms': [], 'devices': [], 'pins': []}
 
 
+def _layers(data, rooms):
+    if 'layers' not in data:
+        return {}
+    layers = data['layers']
+    _fields(layers, 'regions', 'spill')
+    for areas in layers.values():
+        _require(isinstance(areas, dict) and areas.keys() <= rooms.keys())
+        for parts in areas.values():
+            _require(isinstance(parts, list) and 0 < len(parts) <= 32)
+            for polygon in parts:
+                _require(isinstance(polygon, list) and 3 <= len(polygon) <= 256)
+                for point in polygon:
+                    _require(isinstance(point, list) and len(point) == 2 and all(
+                        type(axis) in (int, float) and 0 <= axis <= 1 for axis in point
+                    ), 'Invalid drawing coordinates')
+    _require(layers['spill'].keys() <= layers['regions'].keys())
+    return {'layers': layers}
+
+
 def _source(source):
-    _fields(source, 'version', 'mode', 'plan_sha256', 'rooms', 'devices', 'pins', 'bindings')
+    _require(isinstance(source, dict))
+    optional = ('layers',) if 'layers' in source else ()
+    _fields(source, 'version', 'mode', 'plan_sha256', 'rooms', 'devices', 'pins', 'bindings', *optional)
     _require(isinstance(source['plan_sha256'], str) and DIGEST.fullmatch(source['plan_sha256']))
-    return _roster(source, source['mode'])
+    rooms, devices = _roster(source, source['mode'])
+    return rooms, devices, _layers(source, rooms)
 
 
 def build_package(source: dict, plan: bytes, preferences: dict, directory: Path) -> dict:
@@ -252,7 +274,7 @@ def build_package(source: dict, plan: bytes, preferences: dict, directory: Path)
     _private(directory.parent)
     if directory.exists() or directory.is_symlink():
         raise FileExistsError('Choose a new package directory')
-    rooms, devices = _source(source)
+    rooms, devices, layers = _source(source)
     mode = source['mode']
     _require(source['plan_sha256'] == _digest(plan), 'Unapproved artwork revision')
     _validate_plan(plan)
@@ -264,7 +286,7 @@ def build_package(source: dict, plan: bytes, preferences: dict, directory: Path)
               'devices': _ordered(devices, preferences['devices'])}
     ordered = _index(roster['devices'])
     pins, ambiguous, missing = _placements(ordered, source['pins'], preferences['pins'])
-    roster['plan'] = {'pins': pins}
+    roster['plan'] = {'pins': pins, **layers}
     report = {'ambiguous': ambiguous, 'unplaced': missing,
               'unverified': sorted(devices) if mode == 'preview' else []}
     files = {'roster.json': _encode(roster), 'plan.svg': plan, 'report.json': _encode(report)}
@@ -314,8 +336,9 @@ def _load(directory: Path, expected=None):
     _validate_plan(files['plan.svg'])
     roster = _decode(files['roster.json'])
     _fields(roster, 'version', 'rooms', 'devices', 'plan')
-    _, devices = _roster(roster, mode)
-    _fields(roster['plan'], 'pins')
+    rooms, devices = _roster(roster, mode)
+    _require(isinstance(roster['plan'], dict))
+    _fields(roster['plan'], 'pins', *_layers(roster['plan'], rooms))
     pins, ambiguous, absent = _placements(devices, roster['plan']['pins'], [])
     _require(not ambiguous and pins == roster['plan']['pins'], 'Invalid packaged placements')
     report = _decode(files['report.json'])

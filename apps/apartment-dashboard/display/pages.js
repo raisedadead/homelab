@@ -1,5 +1,6 @@
 import { icon } from '../shared/ui.js';
 import { lake } from '../shared/lake.js';
+import { illumination } from './illumination.js';
 
 export function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -41,13 +42,13 @@ function tone(device) {
   return device.kelvin ? `${device.kelvin} K` : device.color;
 }
 
-function reading(device) {
+function reading(device, showLevel = true) {
   const text = state(device);
   if (device.availability !== 'available') return text;
   if (device.audio) return `${text} · Volume ${percent(device.level)} · ${mute(device.muted)}`;
   if (!device.on) return text;
   const color = tone(device);
-  return text + (device.level == null ? '' : ` · ${percent(device.level)}`) + (color ? ` · ${color}` : '');
+  return text + (!showLevel || device.level == null ? '' : ` · ${percent(device.level)}`) + (color ? ` · ${color}` : '');
 }
 
 function summary(items) {
@@ -73,11 +74,18 @@ function paint(node, device) {
   const lit = device.availability === 'available' && device.on === true;
   node.classList.toggle('lit', lit);
   node.classList.toggle('uncertain', device.availability !== 'available' || device.on == null);
-  if (lit && !device.audio) node.style.setProperty('--light', device.color || '#ffd18b');
-  else node.style.removeProperty('--light');
+  node.dataset.state = device.availability === 'unavailable' ? 'unavailable'
+    : device.on == null ? 'unknown' : lit ? 'on' : 'off';
+  if (lit && !device.audio) {
+    node.style.setProperty('--light', device.color || '#fff0cf');
+    node.style.setProperty('--power', (device.level ?? 100) / 100);
+  } else {
+    node.style.removeProperty('--light');
+    node.style.removeProperty('--power');
+  }
 }
 
-function floorPlan(pins, routes, planUrl, planLink, signal) {
+function floorPlan(plan, routes, groups, strip, planUrl, planLink, signal, widgets) {
   const frame = element('div', 'map');
   const art = element('div', 'drawing');
   const image = new Image();
@@ -85,16 +93,28 @@ function floorPlan(pins, routes, planUrl, planLink, signal) {
   art.append(image);
   frame.append(art);
   frame.hidden = planLink.hidden = true;
-  const markers = pins.map(({ id, x, y }) => {
+  const light = illumination(art, strip, groups, plan);
+  const markers = plan.pins.map(({ id, x, y }) => {
     const item = routes.get(`device/${id}`);
-    const marker = link(item.path, 'pin', 'bulb');
+    const pool = light.source({ x, y }, item.device.room);
+    const marker = widgets ? element('button', 'pin') : link(item.path, 'pin', 'bulb');
+    if (widgets) {
+      marker.innerHTML = icon('bulb');
+      marker.onclick = () => {
+        if (item.group !== selected) {
+          item.group.tab.click();
+          marker.focus({ preventScroll: true });
+        }
+        widgets.toggle(item.device);
+      };
+    }
     marker.dataset.pin = id;
     const spot = element('div', 'spot');
     spot.style.left = `${x * 100}%`;
     spot.style.top = `${y * 100}%`;
     spot.append(marker);
     art.append(spot);
-    return { x, y, marker, spot, item };
+    return { x, y, marker, pool, item };
   });
 
   // Never move a pin to invent separation. Give the current room first choice
@@ -131,25 +151,25 @@ function floorPlan(pins, routes, planUrl, planLink, signal) {
     frame,
     select(group) {
       selected = group;
+      light.select(group);
       for (const { marker, item } of markers) marker.classList.toggle('selected', item.group === selected);
       fit();
     },
     render() {
-      for (const { marker, spot, item: { device, group } } of markers) {
+      for (const { marker, pool, item: { device, group } } of markers) {
+        widgets?.pin(marker, device);
         const text = `${group.name} · ${device.name} · ${reading(device)}`;
         if (marker.title === text) continue;
         marker.title = text;
         marker.setAttribute('aria-label', text);
         paint(marker, device);
-        spot.classList.toggle('lit', marker.classList.contains('lit'));
-        spot.style.setProperty('--light', device.color || '#ffd18b');
-        spot.style.setProperty('--power', (device.level ?? 0) / 100);
+        paint(pool, device);
       }
     },
   };
 }
 
-function devicePage() {
+function devicePage(widgets) {
   const node = element('section', 'detail');
   const location = element('p', 'location');
   const title = element('h1', '');
@@ -162,6 +182,7 @@ function devicePage() {
   const mode = element('dd', '');
   metrics.append(levelName, level, modeName, mode);
   node.append(symbol, location, title, status, metrics);
+  const controls = widgets?.detail(node);
   return {
     node,
     select({ device, group }) {
@@ -172,6 +193,7 @@ function devicePage() {
     },
     render(device) {
       paint(symbol, device);
+      controls?.(device);
       label(status, state(device));
       const available = device.availability === 'available';
       level.hidden = levelName.hidden = !available || (!device.audio && (!device.on || device.level == null));
@@ -201,13 +223,14 @@ function deviceRow(device, group, detail) {
 }
 
 function renderRows(group) {
-  for (const { device, value, row } of group.items) {
-    label(value, reading(device));
+  for (const { device, value, row, entry, controls } of group.items) {
+    label(value, reading(device, !entry.classList.contains('light-dimmer')));
     paint(row, device);
+    controls?.();
   }
 }
 
-export function createPages({ rooms, devices, plan }, planUrl, signal) {
+export function createPages({ rooms, devices, plan }, planUrl, signal, widgets) {
   const overview = element('section', 'daylight');
   overview.innerHTML = `<header>${lake}<div class="sky">
     <h1 class="visually-hidden">Home</h1><div class="tools"><p></p></div><time></time>
@@ -227,10 +250,11 @@ export function createPages({ rooms, devices, plan }, planUrl, signal) {
   const count = element('p', 'summary');
   const list = element('ul', 'list');
   panel.append(heading, count, list);
+  const roomControls = widgets?.room(panel, heading);
   const catalog = element('section', 'catalog');
   const sections = element('div', 'sections');
   catalog.append(element('h1', '', 'All devices'), sections);
-  const detail = devicePage();
+  const detail = devicePage(widgets);
   const routes = new Map();
   routes.set('overview', { path: 'overview', view: 'overview', node: overview, name: 'Home' });
   routes.set('devices', { path: 'devices', view: 'devices', node: catalog, name: 'All devices' });
@@ -253,6 +277,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal) {
   for (const device of devices) {
     const group = groups.get(device.room);
     const item = deviceRow(device, group, detail.node);
+    item.controls = widgets?.row(item);
     group.items.push(item);
     routes.set(item.path, item);
   }
@@ -271,7 +296,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal) {
   let map;
   if (plan) {
     const planLink = link(firstRoom.path, 'primary', 'home', 'Floor plan');
-    map = floorPlan(plan.pins, routes, planUrl, planLink, signal);
+    map = floorPlan(plan, routes, groups, strip, planUrl, planLink, signal, widgets);
     actions.append(planLink);
     atlas.append(map.frame);
   }
@@ -305,6 +330,7 @@ export function createPages({ rooms, devices, plan }, planUrl, signal) {
         case 'plan':
           label(count, summary(target.items));
           renderRows(target);
+          roomControls?.(target);
           map?.render();
           break;
         case 'devices':

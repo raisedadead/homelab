@@ -28,7 +28,22 @@ export function parseRoster(value) {
     }
   }
   const valid = [...pins.values()].filter(Boolean);
-  return { rooms: value.rooms, devices: [...devices.values()], plan: valid.length ? { pins: valid } : null };
+  const plan = valid.length ? { pins: valid } : null;
+  if (plan && value.plan.layers) {
+    for (const layer of ['regions', 'spill']) {
+      const areas = value.plan.layers[layer];
+      if (!areas || typeof areas !== 'object' || Array.isArray(areas)) return null;
+      for (const [id, parts] of Object.entries(areas)) {
+        if (!rooms.has(id) || !Array.isArray(parts) || !parts.length || parts.length > 32) return null;
+        for (const points of parts) {
+          if (!Array.isArray(points) || points.length < 3 || points.length > 256 ||
+              !points.every(p => Array.isArray(p) && p.length === 2 && p.every(coordinate))) return null;
+        }
+      }
+      plan[layer] = areas;
+    }
+  }
+  return { rooms: value.rooms, devices: [...devices.values()], plan };
 }
 
 const silence = 45_000;
