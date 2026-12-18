@@ -1,0 +1,88 @@
+"""Container half of tests/persistence. Only the runner's private socket sees stdout."""
+
+import asyncio
+import logging
+import os
+import select
+import signal
+import socket
+import sys
+from types import MappingProxyType
+
+from homeassistant import bootstrap, config_entries, core, loader, setup
+from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.components.config import (
+    area_registry,
+    device_registry,
+    entity_registry,
+)
+from homeassistant.helpers import device_registry as devices
+from homeassistant.helpers import entity_registry as entities
+
+
+def relay(token):
+    # Hand off the throwaway token, then forward the unmodified WebSocket stream.
+    with socket.create_connection(('127.0.0.1', 8123), timeout=10) as client:
+        print(token, flush=True)
+        while True:
+            ready, _, _ = select.select([0, client], [], [])
+            if client in ready:
+                if not (data := client.recv(65536)):
+                    return
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            if 0 in ready:
+                if not (data := os.read(0, 65536)):
+                    return
+                client.sendall(data)
+
+
+async def inventory(hass):
+    # An ignored entry persists in the registry without starting an integration.
+    entry = config_entries.ConfigEntry(
+        version=1, minor_version=1, domain='demo', title='Lab', data={}, options={},
+        unique_id='lab', source=config_entries.SOURCE_IGNORE, discovery_keys=MappingProxyType({}),
+        subentries_data=None,
+    )
+    await hass.config_entries.async_add(entry)
+    device = devices.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={('demo', 'test-pair')},
+        name='Test pair', suggested_area='Lab',
+    )
+    registry = entities.async_get(hass)
+    for name in ('first', 'second'):
+        lamp = registry.async_get_or_create('light', 'demo', name, suggested_object_id=name,
+                                           device_id=device.id, config_entry=entry)
+        hass.states.async_set(lamp.entity_id, 'on', {'friendly_name': 'Lab ' + name})
+    weather = registry.async_get_or_create('weather', 'met', 'test', suggested_object_id='test')
+    hass.states.async_set(weather.entity_id, 'sunny')
+
+
+async def main():
+    hass = core.HomeAssistant('/config')
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    config = {'http': {'server_host': ['127.0.0.1']}, 'websocket_api': {}, 'lovelace': {}}
+    hass.config_entries = config_entries.ConfigEntries(hass, config)
+    assert await bootstrap.async_load_base_functionality(hass)
+    await bootstrap.async_process_ha_core_config(hass, {'time_zone': 'UTC', 'unit_system': 'metric'})
+    for component in ('homeassistant', 'http', 'websocket_api', 'lovelace'):
+        assert await setup.async_setup_component(hass, component, config), component
+    for section in (area_registry, device_registry, entity_registry):
+        assert section.async_setup(hass)
+    await hass.async_start()
+    try:
+        if sys.argv[1:] == ['seed']:
+            await inventory(hass)
+            user = await hass.auth.async_create_system_user('Lab', group_ids=[GROUP_ID_ADMIN])
+        else:
+            user, = [u for u in await hass.auth.async_get_users() if u.name == 'Lab']
+        refresh = await hass.auth.async_create_refresh_token(user)
+        await hass.async_add_executor_job(relay, hass.auth.async_create_access_token(refresh))
+    finally:
+        await hass.async_stop()
+
+
+logging.basicConfig(level=logging.ERROR)
+signal.alarm(45)
+asyncio.run(main())

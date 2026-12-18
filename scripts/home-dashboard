@@ -35,27 +35,31 @@ def api():
     with local, remote, subprocess.Popen(SSH, stdin=remote, stdout=remote):
         remote.close()
         with unix_connect(uri="ws://localhost:8123/api/websocket", sock=local) as ws:
-            def receive():
-                return json.loads(ws.recv(timeout=15))
+            yield authenticate(ws, token)
 
-            if receive()["type"] != "auth_required":
-                sys.exit("Unexpected Home Assistant handshake.")
-            ws.send(json.dumps({"type": "auth", "access_token": token}))
-            if receive()["type"] != "auth_ok":
-                sys.exit("Home Assistant rejected authentication.")
 
-            ids = count(1)
+def authenticate(ws, token):
+    def receive():
+        return json.loads(ws.recv(timeout=15))
 
-            def request(command, **params):
-                number = next(ids)
-                ws.send(json.dumps({"id": number, "type": command, **params}))
-                reply = receive()
-                if reply.get("id") != number or not reply.get("success"):
-                    code = reply.get("error", {}).get("code", "unexpected response")
-                    sys.exit(f"Home Assistant: {command} failed ({code}).")
-                return reply["result"]
+    if receive()["type"] != "auth_required":
+        sys.exit("Unexpected Home Assistant handshake.")
+    ws.send(json.dumps({"type": "auth", "access_token": token}))
+    if receive()["type"] != "auth_ok":
+        sys.exit("Home Assistant rejected authentication.")
 
-            yield request
+    ids = count(1)
+
+    def request(command, **params):
+        number = next(ids)
+        ws.send(json.dumps({"id": number, "type": command, **params}))
+        reply = receive()
+        if reply.get("id") != number or not reply.get("success"):
+            code = reply.get("error", {}).get("code", "unexpected response")
+            sys.exit(f"Home Assistant: {command} failed ({code}).")
+        return reply["result"]
+
+    return request
 
 
 def tile(entity, name):
@@ -127,11 +131,58 @@ def revision(config):
 
 
 def summary(config):
-    counts = Counter(card.get("entity", "").partition(".")[0]
-                     for view in config.get("views", []) for section in view.get("sections", [])
-                     for card in section.get("cards", []) if "entity" in card)
+    counts = Counter()
+    direct = generated = 0
+    for view in config.get("views", []):
+        for section in view.get("sections", []):
+            if "strategy" in section:
+                generated += 1
+                continue
+            for card in section.get("cards", []):
+                direct += 1
+                if isinstance(card, dict) and isinstance(entity := card.get("entity"), str):
+                    counts[entity.partition(".")[0]] += 1
     print(f"/{PATH}  revision={revision(config)}  views={len(config.get('views', []))}  "
+          f"direct_cards={direct}  generated_sections={generated}  "
           f"lights={counts['light']}  weather={counts['weather']}  media={counts['media_player']}")
+
+
+def candidate(args, config):
+    target = config
+    if args.view is not None:
+        matches = [view for view in config.get("views", []) if view.get("path") == args.view]
+        if not args.view or len(matches) != 1:
+            sys.exit("Expected one view with that path. Nothing saved.")
+        target = matches[0]
+
+    # Never write the private document, jq output or jq diagnostics to disk.
+    result = subprocess.run(["jq", "-c", " " + args.filter], input=json.dumps(target), check=False,
+                            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        changed = json.loads(result.stdout)
+    except ValueError:
+        sys.exit("Expected one object from the jq filter. Nothing saved.")
+    if result.returncode or not isinstance(changed, dict):
+        sys.exit("Filter failed or returned a non-object. Nothing saved.")
+
+    if args.view is None:
+        desired = changed
+    else:
+        if changed.get("path") != args.view:
+            sys.exit("A named view edit must preserve its path. Nothing saved.")
+        desired = {**config, "views": [changed if v is target else v for v in config["views"]]}
+
+    views = desired.get("views")
+    if not isinstance(views, list) or not views or not all(isinstance(v, dict) for v in views):
+        sys.exit("Expected a dashboard with views. Nothing saved.")
+    if args.command == "diff":
+        # Do not print arbitrary keys, labels, paths, entity IDs or values.
+        fields = target.keys() ^ changed.keys()
+        fields.update(k for k in target.keys() & changed.keys() if target[k] != changed[k])
+        public = {"views", "sections", "cards", "max_columns", "title", "type", "path", "icon"}
+        print("Changed:", ", ".join(sorted(fields & public)) or "none",
+              f"other_fields={len(fields - public)}")
+    return desired
 
 
 def run(args, request):
@@ -141,9 +192,13 @@ def run(args, request):
     match = next((item for item in request("lovelace/dashboards/list")
                   if item.get("url_path") == PATH), None)
     if match is None:
-        if args.command != "seed":
+        if args.command not in ("seed", "preview"):
             sys.exit(f"/{PATH} does not exist. Run seed first.")
         desired = dashboard(request)
+        if args.command == "preview":
+            print("Would create a storage dashboard. Nothing saved.")
+            summary(desired)
+            return
         request("lovelace/dashboards/create", url_path=PATH, mode="storage", title="Home",
                 icon="mdi:home-outline", require_admin=False, show_in_sidebar=True)
     else:
@@ -155,45 +210,55 @@ def run(args, request):
                 sys.exit("Private dashboard: pipe show directly into a filter.")
             json.dump(config, sys.stdout)
             return
-        if args.command != "edit":
-            if args.command == "seed":
+        if args.command not in ("diff", "edit"):
+            if args.command in ("preview", "seed"):
                 print("Already exists; kept the saved UI configuration.")
             summary(config)
             return
         if revision(config) != args.revision:
             sys.exit("Dashboard changed. Review the latest revision before editing.")
-        # Filter the live config in memory; don't leave an export or error dump on disk.
-        result = subprocess.run(["jq", "-c", args.filter], input=json.dumps(config), check=False,
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        try:
-            desired = json.loads(result.stdout)
-        except ValueError:
-            sys.exit("Expected one dashboard from the jq filter.")
-        if result.returncode or not isinstance(desired, dict) or not isinstance(desired.get("views"), list) or not desired["views"]:
-            sys.exit("Filter failed or returned no views. Nothing saved.")
-        if desired == config:
+        desired = candidate(args, config)
+        if args.command == "diff":
+            print("Before:", end=" ")
+            summary(config)
+            print("Candidate:", end=" ")
+            summary(desired)
+            return
+        if revision(desired) != args.approve:
+            sys.exit("Candidate differs from approved revision. Nothing saved.")
+        if args.approve == args.revision:
             summary(config)
             return
-        if current() != config:
+        if revision(current()) != args.revision:
             sys.exit("Concurrent UI change. Nothing saved.")
 
     request("lovelace/config/save", url_path=PATH, config=desired)
     saved = current()
-    if saved != desired:
+    if saved != desired or revision(saved) != revision(desired):
         sys.exit("Saved dashboard differs from request. Review in Home Assistant before retrying.")
     summary(saved)
 
 
-if __name__ == "__main__":
+def arguments(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("preview", help="show the seed decision without saving")
     commands.add_parser("seed", help="create Home only when absent")
     commands.add_parser("status", help="show revision and summary, not names or IDs")
     commands.add_parser("show", help="pipe private dashboard JSON to a trusted local filter")
-    edit = commands.add_parser("edit", help="apply a jq filter to a reviewed revision")
-    edit.add_argument("revision")
-    edit.add_argument("filter", help="jq expression without private literals")
-    args = parser.parse_args()
+    for name, help_text in (("diff", "preview a redacted change without saving"),
+                            ("edit", "apply the exact reviewed change")):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("revision", help="current dashboard revision")
+        command.add_argument("--view", help="filter only the unique view at this path")
+        command.add_argument("filter", help="jq expression without private literals")
+        if name == "edit":
+            command.add_argument("--approve", required=True, help="candidate revision from diff")
+    return parser.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = arguments(sys.argv[1:])
     try:
         with api() as request:
             run(args, request)

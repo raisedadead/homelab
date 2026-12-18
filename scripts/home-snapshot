@@ -17,7 +17,7 @@ ITEM = "Homelab-Home-Snapshot-Age"
 DEST = Path.home() / "Backups" / "homelab"
 SSH = ["ssh", "-nT", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
        "mrugesh@192.168.1.200"]
-ARCHIVE = r'''exec sudo -n tar -czf - -C "$HOME" \
+ARCHIVE = r'''tar -czf - -C "$HOME" \
   --exclude=node_modules --exclude=__pycache__ --exclude=.cache --exclude=.npm \
   --exclude=logs --exclude='*.log' --exclude='*.log.*' --exclude='*.log-*' \
   --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite*' --exclude=history \
@@ -89,20 +89,19 @@ def verify(path, key):
             sys.exit("Snapshot failed authentication or is missing required state.")
 
 
-def snapshot():
-    key = identity()
+def snapshot(key, source, directory):
     recipient = sp.check_output(["age-keygen", "-y"], input=key + b"\n", stderr=sp.DEVNULL).strip()
     stamp = strftime("%Y%m%dT%H%M%SZ", gmtime())
-    path = DEST / f"home-{stamp}.tar.gz.age"
-    with tempfile.NamedTemporaryFile(dir=DEST) as encrypted:
-        with sp.Popen([*SSH, ARCHIVE], stdout=sp.PIPE, stderr=sp.DEVNULL) as ssh:
-            sp.run(["age", "-r", recipient], check=True, stdin=ssh.stdout,
+    path = directory / f"home-{stamp}.tar.gz.age"
+    with tempfile.NamedTemporaryFile(dir=directory) as encrypted:
+        with sp.Popen(source, stdout=sp.PIPE, stderr=sp.DEVNULL) as archive:
+            sp.run(["age", "-r", recipient], check=True, stdin=archive.stdout,
                    stdout=encrypted, stderr=sp.DEVNULL)
-            if ssh.wait():
-                sys.exit("SSH or remote tar failed; snapshot discarded.")
+            if archive.wait():
+                sys.exit("SSH or tar failed; snapshot discarded.")
         verify(encrypted.name, key)
         os.link(encrypted.name, path)  # Publish only a verified file, never overwrite.
-    print(path)
+    return path
 
 
 def main():
@@ -119,7 +118,7 @@ def main():
     if sys.argv[1] == "init":
         init()
     else:
-        snapshot()
+        print(snapshot(identity(), [*SSH, "exec sudo -n " + ARCHIVE], DEST))
 
 
 if __name__ == "__main__":

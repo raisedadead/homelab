@@ -1,0 +1,300 @@
+"""Run with .venv/bin/python -B tests/persistence. Synthetic inputs only, no SSH or op."""
+
+import hashlib
+import io
+import json
+import os
+import runpy
+import socket
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+from contextlib import contextmanager, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+
+import yaml
+from websockets.sync.client import unix_connect
+
+APP = Path(__file__).resolve().parents[1]
+ROOT = APP.parents[1]
+ANSIBLE = ROOT / 'ansible'
+CLI = SimpleNamespace(**runpy.run_path(ROOT / 'scripts/home-dashboard'))
+BACKUP = SimpleNamespace(**runpy.run_path(ROOT / 'scripts/home-snapshot'))
+
+
+def deploy(home):
+    # Run the role's configuration tasks, never its service handlers or Compose.
+    # Keep the real defaults, conditions, templates, permissions and force flags;
+    # owner/group require Pi accounts and root, so run as the test user instead.
+    def local_tasks(tasks, role):
+        for task in tasks:
+            if 'community.docker.docker_compose_v2' in task:
+                break
+            task.pop('notify', None)
+            if 'block' in task:
+                task['block'] = list(local_tasks(task['block'], role))
+            else:
+                action, = [key for key in task if key.startswith('ansible.builtin.')]
+                assert action in {'ansible.builtin.' + name for name in ('file', 'template', 'copy', 'stat', 'assert')}
+                options = task[action]
+                options.pop('owner', None)
+                options.pop('group', None)
+                if action == 'ansible.builtin.template':
+                    options['src'] = str(role / 'templates' / options['src'])
+            yield task
+
+    def synthetic_bridge(number):
+        return {'username': bytes([2, 0, 0, 0, 0, number]).hex(':').upper()}
+
+    variables = {
+        'homeassistant_config_dir': str(home / 'homeassistant'),
+        'homeassistant_deploy_dir': str(home / 'compose'),
+        'homebridge_deploy_dir': str(home / 'homebridge'),
+        'homebridge_bridge': {'name': 'Test', 'port': 51000, **synthetic_bridge(1)},
+        'homebridge_wiz_bridge': synthetic_bridge(2),
+        'homebridge_xiaomi_bridge': synthetic_bridge(3),
+        'homebridge_elgato_bridge': synthetic_bridge(4),
+    }
+    tasks = []
+    for service, files in [('homeassistant', ['directories', 'config']), ('homebridge', ['main'])]:
+        role = ANSIBLE / 'roles/apps' / service
+        variables = {**yaml.safe_load((role / 'defaults/main.yml').read_text()), **variables}
+        for filename in files:
+            tasks.extend(local_tasks(yaml.safe_load((role / f'tasks/{filename}.yml').read_text()), role))
+
+    play = home / 'local.json'
+    play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                                 'vars': variables, 'tasks': tasks}]))
+    cfg = home / 'ansible.cfg'
+    cfg.write_text('[defaults]\n')
+    commands = ANSIBLE / '.venv/bin'
+    sp.run([commands / 'ansible-playbook', '-i', 'localhost,', play], cwd=home, check=True,
+           env={'HOME': str(home), 'PATH': os.defpath, 'ANSIBLE_CONFIG': str(cfg),
+                'ANSIBLE_PYTHON_INTERPRETER': str(commands / 'python'),
+                'PYTHONDONTWRITEBYTECODE': '1', 'OBJC_DISABLE_INITIALIZE_FORK_SAFETY': 'YES',
+                'HOMEBRIDGE_PIN': '000-00-000'}, timeout=60)  # gitleaks:allow invalid synthetic PIN
+
+
+@contextmanager
+def ha(image, home, *args):
+    # Only this directory persists between processes. The runner owns both ends
+    # of a socketpair in place of SSH; no Docker port or token in argv/logs.
+    peer = Path(__file__).with_name('persistence-ha').resolve()
+    command = ['docker', 'run', '--rm', '-i', '--network=none', '--pull=never', '--read-only',
+               '--cap-drop=ALL', '--security-opt=no-new-privileges', '--tmpfs=/tmp:rw,nodev,nosuid',
+               '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/config',
+               '--mount', f'type=bind,source={peer},target=/peer,readonly',
+               '--mount', f'type=bind,source={home / "homeassistant"},target=/config',
+               '--entrypoint', 'python', image, '-B', '/peer', *args]
+    local, remote = socket.socketpair()
+    with local, remote, sp.Popen(command, stdin=remote, stdout=remote) as container:
+        remote.close()
+        try:
+            local.settimeout(30)
+            with local.makefile('r') as stream:
+                token = stream.readline().strip()
+            assert token, 'HA stopped before issuing a test token'
+            local.settimeout(None)
+            with unix_connect(uri='ws://localhost:8123/api/websocket', sock=local) as ws:
+                yield CLI.authenticate(ws, token)
+        finally:
+            local.close()
+        assert container.wait(timeout=20) == 0, 'HA did not stop cleanly'
+
+
+def dashboard(api, *args):
+    with redirect_stdout(io.StringIO()) as output:
+        CLI.run(CLI.arguments(args), api)
+    text = output.getvalue()
+    if args[0] == 'show':
+        return json.loads(text)
+    assert not any(value in text for value in ('inventory', 'first', 'second', 'Lab', 'light.', 'weather.'))
+    return text
+
+
+def rejected(api, reason, *args):
+    try:
+        dashboard(api, *args)
+    except SystemExit as exc:
+        assert reason in str(exc), exc
+    else:
+        raise AssertionError('Unsafe dashboard edit accepted')
+
+
+def ui_save(api):
+    assert 'Would create' in dashboard(api, 'preview')
+    assert not any(d['url_path'] == CLI.PATH for d in api('lovelace/dashboards/list'))
+    dashboard(api, 'seed')
+    doc = dashboard(api, 'show')
+    old = CLI.revision(doc)
+    # Simulate the visual editor's whole-document card and tab reorder/save.
+    view, = doc['views']
+    cards = view['sections'][1]['cards']
+    assert [c['name'] for c in cards[1:]] == ['first', 'second']
+    cards[1:] = reversed(cards[1:])
+    device, = [d for d in api('config/device_registry/list') if d['name'] == 'Test pair']
+    doc['views'].insert(0, {'path': 'inventory', 'title': 'Lab', 'type': 'sections', 'sections': [
+        {'strategy': {'type': 'device', 'device_id': device['id']}},
+    ]})
+    api('lovelace/config/save', url_path=CLI.PATH, config=doc)
+    status = dashboard(api, 'status')
+    assert 'direct_cards=5' in status and 'generated_sections=1' in status and 'lights=2' in status
+    rejected(api, 'Dashboard changed', 'edit', old, '--view', 'now', '.max_columns = 3', '--approve', old)
+    rejected(api, 'one view', 'diff', CLI.revision(doc), '--view', 'missing', '.')
+    assert dashboard(api, 'show') == doc
+    return doc
+
+
+def review(api, doc, columns):
+    assert dashboard(api, 'show') == doc
+    args = (CLI.revision(doc), '--view', 'now', f'.max_columns = {columns}')
+    diff = dashboard(api, 'diff', *args)
+    assert 'Changed: max_columns' in diff
+    approved = diff.split('Candidate: ')[1].split('revision=')[1].split()[0]
+    rejected(api, 'approved revision', 'edit', *args, '--approve', args[0])
+    assert dashboard(api, 'show') == doc
+    return (*args, '--approve', approved)
+
+
+def patch(api, doc, columns, reviewed):
+    assert dashboard(api, 'show') == doc
+    dashboard(api, 'edit', *reviewed)
+    doc['views'][1]['max_columns'] = columns
+    assert dashboard(api, 'show') == doc
+
+
+def preserved(api, doc):
+    assert dashboard(api, 'show') == doc
+    assert 'Already exists' in dashboard(api, 'seed')
+    assert dashboard(api, 'show') == doc
+
+
+def settings(home):
+    # No bridge processes or real HomeKit credentials. Exercise the actual file
+    # locations and opaque client/key material that must survive a replacement.
+    bridge = home / 'homebridge/homebridge'
+    config = json.loads((bridge / 'config.json').read_bytes())
+    config['bridge']['name'] = 'UI change'
+    (bridge / 'persist').mkdir()
+    (bridge / 'accessories').mkdir()
+    (bridge / 'config.json').write_text(json.dumps(config))
+    (bridge / 'persist/AccessoryInfo.020000000001.json').write_text(json.dumps({
+        'pairedClients': {'lab': os.urandom(32).hex()}, 'pairedClientsPermission': {'lab': 1},
+        'signSk': os.urandom(64).hex(), 'signPk': os.urandom(32).hex(),
+    }))
+    (bridge / 'accessories/cachedAccessories').write_text('[{"displayName":"Synthetic"}]')
+    files = [bridge / 'config.json', *bridge.glob('persist/*'), *bridge.glob('accessories/*')]
+    for filename in ('automations', 'scripts', 'scenes'):
+        path = home / f'homeassistant/{filename}.yaml'
+        assert path.read_text() == '[]'
+        path.write_text('# UI change\n' + ('{}' if filename == 'scripts' else '[]'))
+        files.append(path)
+    return {path.relative_to(home): path.read_bytes() for path in files}
+
+
+def restore(path, key, directory):
+    directory.mkdir()
+    data = sp.check_output(['age', '-d', '-i', '-', path], input=key + b'\n')
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tar:
+        tar.extractall(directory, filter='data')
+
+
+def snapshot(home, destination, key):
+    destination.mkdir()
+    source = ['env', '-i', 'PATH=/usr/bin:/bin', f'HOME={home}', 'COPYFILE_DISABLE=1',
+              'sh', '-c', BACKUP.ARCHIVE]
+    path = BACKUP.snapshot(key, source, destination)
+    BACKUP.verify(path, key)
+    return path
+
+
+def private_restore(work, key):
+    # Independent of the service archive: restore source material, not an old
+    # generated package, and rebuild with the operator's newer pin overrides.
+    sys.path.insert(0, str(APP))
+    from scripts.display_package import build_package, default_preferences, load_package
+
+    plan = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100"/></svg>'
+    source = {'version': 1, 'mode': 'preview', 'plan_sha256': hashlib.sha256(plan).hexdigest(),
+              'rooms': [{'id': 'studio', 'name': 'Studio'}],
+              'devices': [{'id': 'lamp', 'room': 'studio', 'name': 'Lamp', 'audio': False}],
+              'pins': [{'id': 'lamp', 'x': 0.2, 'y': 0.3}], 'bindings': []}
+    preferences = default_preferences(source)
+    preferences['pins'] = [{'id': 'lamp', 'x': 0.6, 'y': 0.7}]
+    private = work / 'sources'
+    private.mkdir()
+    (private / 'plan.svg').write_bytes(plan)
+    (private / 'source.json').write_text(json.dumps(source))
+    (private / 'preferences.json').write_text(json.dumps(preferences))
+    build_package(source, plan, preferences, work / 'package')
+    original = load_package(work / 'package')
+    assert original[0]['plan']['pins'] == preferences['pins']
+    recipient = sp.check_output(['age-keygen', '-y'], input=key + b'\n').strip()
+    ciphertext = work / 'display.tar.gz.age'
+    with sp.Popen(['tar', '-czf', '-', '-C', private, 'source.json', 'preferences.json', 'plan.svg'],
+                  stdout=sp.PIPE) as tar:
+        sp.run(['age', '-r', recipient, '-o', ciphertext], stdin=tar.stdout, check=True)
+        assert tar.wait() == 0
+    restored = work / 'restored-display'
+    restore(ciphertext, key, restored)
+    build_package(json.loads((restored / 'source.json').read_bytes()), (restored / 'plan.svg').read_bytes(),
+                  json.loads((restored / 'preferences.json').read_bytes()), work / 'rebuilt')
+    assert load_package(work / 'rebuilt') == original
+
+
+def main(work):
+    endpoint = sp.check_output(['docker', 'context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+                               text=True).strip()
+    if not all(host.startswith('unix:///') for host in (endpoint, os.environ.get('DOCKER_HOST', endpoint))):
+        sys.exit('A local Docker socket is required')
+    image = sp.check_output(['docker', 'image', 'inspect', 'homeassistant/home-assistant:2026.12.2',
+                             '--format', '{{.Id}}'], text=True).strip()
+    key, = [line for line in sp.check_output(['age-keygen'], stderr=sp.DEVNULL).splitlines()
+            if line.startswith(b'AGE-SECRET-KEY-')]
+    home = work / 'lab'
+    home.mkdir()
+    deploy(home)
+    expected = settings(home)
+    with ha(image, home, 'seed') as api:
+        doc = ui_save(api)
+        edit = review(api, doc, 3)
+    before = snapshot(home, work / 'before', key)
+    with ha(image, home) as api:
+        patch(api, doc, 3, edit)
+        rollback = review(api, doc, 2)
+    after = snapshot(home, work / 'after', key)
+    deploy(home)
+    assert all((home / name).read_bytes() == data for name, data in expected.items())
+    with ha(image, home) as api:
+        preserved(api, doc)
+        patch(api, doc, 2, rollback)  # Keep the UI reorder.
+    for path, columns in ((before, 2), (after, 3)):
+        target = work / f'restore-{columns}'
+        restore(path, key, target)
+        assert all((target / name).read_bytes() == data for name, data in expected.items())
+        doc['views'][1]['max_columns'] = columns
+        with ha(image, target) as api:
+            preserved(api, doc)
+    # A successfully encrypted tar without pairings must not be published.
+    (target / 'homebridge/homebridge/persist/AccessoryInfo.020000000001.json').unlink()
+    try:
+        snapshot(target, work / 'incomplete', key)
+    except SystemExit as exc:
+        assert 'missing required state' in str(exc) and not any((work / 'incomplete').iterdir())
+    else:
+        raise AssertionError('Published a snapshot without pairing data')
+    print('PASS: native UI-style reorder, stale and approval guards, named edit, restart, role redeploy, rollback, HA and pairing restore')
+    private_restore(work, key)
+    print('PASS: separate encrypted display restore and package rebuild')
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        sys.exit('Assertions required')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix='dashboard-lab-') as directory:
+        work = Path(directory).resolve()
+        assert not work.is_relative_to(ROOT)
+        main(work)
