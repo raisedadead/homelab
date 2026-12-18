@@ -44,6 +44,30 @@ fn authority(origin: &str) -> Result<&str> {
     Ok(host)
 }
 
+fn frame_parent(host: &str, origin: String) -> Result<Option<String>> {
+    if origin.is_empty() {
+        return Ok(None);
+    }
+    let sibling = authority(&origin)?;
+    let (_, parent) = host.split_once('.').context("missing parent")?;
+    ensure!(
+        parent.contains('.')
+            && sibling != host
+            && sibling.split_once('.').is_some_and(|(_, p)| p == parent),
+        "expected a distinct sibling origin"
+    );
+    Ok(Some(origin))
+}
+
+fn ha_origin(host: &str) -> Result<Option<String>> {
+    let origin = match env::var("DISPLAY_HA_ORIGIN") {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    frame_parent(host, origin)
+}
+
 async fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let operator = || Access::open(Path::new(DATABASE));
@@ -96,6 +120,37 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_exact_https_sibling_can_frame_the_viewer() -> Result<()> {
+        let host = "display.lan.test";
+        assert_eq!(frame_parent(host, String::new())?, None);
+        let ha = "https://ha.lan.test";
+        assert_eq!(frame_parent(host, ha.into())?.as_deref(), Some(ha));
+        assert!(frame_parent("display.test", "https://ha.test".into()).is_err());
+        for origin in [
+            "https://display.lan.test",
+            "https://lan.test",
+            "https://ha.test",
+            "https://ha.other.test",
+            "https://ha.sub.lan.test",
+            "https://ha.lan.test.evil.test",
+            "https://*.lan.test",
+            "https://ha.lan.test:443",
+            "https://ha.lan.test/",
+            "https://ha.lan.test?x",
+            "https://ha.lan.test#x",
+            "https://a@ha.lan.test",
+            "https://HA.lan.test",
+            "http://ha.lan.test",
+            "https://ha.lan.test https://evil.lan.test",
+            "https://ha.lan.test; script-src *",
+            "https://ha.lan.test\r\nX-Injected: 1",
+        ] {
+            assert!(frame_parent(host, origin.into()).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_canonical_https_dns_origins() {

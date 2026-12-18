@@ -7,7 +7,8 @@
       - ansible_limit | default('') == inventory_hostname
       - ansible_connection == 'ssh'
       - ansible_host_key_checking and ansible_ssh_host_key_checking and ansible_ssh_pipelining
-      - gateway_operation in ['deploy', 'rollback', 'recover']
+      - gateway_operation in ['deploy', 'rollback', 'recover', 'withdraw', 'recreate']
+      - gateway_ha_origin | default('') is string
       - gateway_build is mapping
       - gateway_build.keys() | sort == ['image', 'source']
       - gateway_build.source is string and gateway_build.source is match('^[a-f0-9]{40}\Z')
@@ -19,9 +20,8 @@
     fail_msg: Use one inventory alias with --limit and reviewed release inputs. Omit gateway_approve for a plan.
 
 - name: Compute the selected image and runtime inputs on the controller
-  ansible.builtin.set_fact:
-    gateway_verifier: "{{ lookup('ansible.builtin.file', role_path ~ '/verify.py', rstrip=false) }}"
-    gateway_spec:
+  vars:
+    gateway_base:
       image: "{{ gateway_build.image }}"
       origin: "{{ gateway_origin }}"
       revision: "{{ gateway_revision }}"
@@ -29,6 +29,10 @@
       compose_sha256: >-
         {{ (lookup('ansible.builtin.file', gateway_compose_file, rstrip=false) | hash('sha256'))
            if gateway_operation == 'deploy' else gateway_compose_sha256 }}
+  ansible.builtin.set_fact:
+    gateway_verifier: "{{ lookup('ansible.builtin.file', role_path ~ '/verify.py', rstrip=false) }}"
+    gateway_spec: >-
+      {{ gateway_base | combine({'ha_origin': gateway_ha_origin} if gateway_ha_origin | default('') else {}) }}
   no_log: true
 
 - name: Inspect the active release before verifying provenance
@@ -53,13 +57,15 @@
       when: gateway_operation == 'deploy'
       changed_when: false
 
-    - name: Inspect current and candidate fingerprints without touching Docker
+    - name: Inspect retained release fingerprints and the operation target
       ansible.builtin.command:
         argv: "{{ gateway_controller }}"
         expand_argument_vars: false
         stdin: >-
-          {{ gateway_spec | combine({'action': 'plan-recover' if gateway_operation == 'recover' else 'plan',
-                                     'expected_current': 'none'}) | to_json }}
+          {{ gateway_spec | combine({
+               'action': 'plan-' ~ gateway_operation if gateway_operation in ['recover', 'withdraw', 'recreate'] else 'plan',
+               'expected_current': 'none'
+             }) | to_json }}
       changed_when: false
       register: gateway_inspect
       no_log: true
@@ -83,6 +89,11 @@
           image_digest: "{{ gateway_build.image.split('@')[1] }}"
           source: "{{ gateway_build.source }}"
           provenance: "{{ 'GitHub attestation required before staging' if gateway_operation == 'deploy' else 'offline' }}"
+          ha_embedding: "{{ 'ha_origin' in gateway_spec }}"
+          effect: >-
+            {{ 'Stop only the gateway; viewer grants are not revoked' if gateway_operation == 'withdraw'
+               else 'Recreate the current gateway with the installed token and check the feed' if gateway_operation == 'recreate'
+               else gateway_operation }}
           compose_sha256: "{{ gateway_spec.compose_sha256 }}"
           state: "{{ gateway_plan }}"
           approval: "{{ gateway_digest }}"
@@ -117,7 +128,7 @@
           no_log: true
           when: gateway_operation == 'deploy'
 
-        - name: Switch under lock and restore the previous release on failed health
+        - name: Apply the approved gateway operation under lock
           ansible.builtin.command:
             argv: "{{ gateway_controller }}"
             expand_argument_vars: false
@@ -125,6 +136,8 @@
               {{ gateway_spec
                  | combine({'action': gateway_operation, 'expected_current': gateway_plan.current})
                  | combine({'expected_pending': gateway_plan.pending} if gateway_operation == 'recover' else {})
+                 | combine({'expected_container': gateway_plan.container} if gateway_operation in ['withdraw', 'recreate'] else {})
+                 | combine({'expected_mount': gateway_plan.mount} if gateway_operation == 'recreate' else {})
                  | to_json }}
           register: gateway_result
           changed_when: (gateway_result.stdout | from_json).changed

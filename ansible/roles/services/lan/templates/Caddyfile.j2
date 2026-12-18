@@ -9,17 +9,52 @@
 	}
 }
 
-https://:443 {
-	bind {{ lan.address }}
-	tls /certs/tls.crt /certs/tls.key
-
-	route {
+{% macro reject_spoofing() %}
 		# No proxy precedes this listener. Caddy supplies the upstream forwarding headers.
 {% for field in ['Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-Forwarded-Port', 'X-Real-IP'] %}
 		@spoof{{ loop.index }} header {{ field }} *
 		respond @spoof{{ loop.index }} 400
 {% endfor %}
 
+{% endmacro %}
+{% if lan.mode == 'display-edge' %}
+{% for label, upstream in [('display', 'unix//run/lan/display.sock'), ('ha', 'http://127.0.0.1:8123')] %}
+{% set name = label ~ '.' ~ lan.zone %}
+https://{{ name }} {
+	bind {{ lan.address }}
+	tls /certs/{{ label }}/tls.crt /certs/{{ label }}/tls.key
+
+	route {
+{{ reject_spoofing() }}
+		@allowed {
+			header Host {{ name }}
+			header Host {{ name }}:443
+			remote_ip {{ lan.clients.restricted | join(' ') }}
+		}
+{% if label == 'ha' %}
+		# No replay on a stale pooled HA connection. WebSocket upgrades stay open.
+		reverse_proxy @allowed {{ upstream }} {
+			transport http {
+				keepalive off
+			}
+		}
+{% else %}
+		reverse_proxy @allowed {{ upstream }} {
+			# The gateway requires the bare host even for an explicit default port.
+			header_up Host {{ name }}
+		}
+{% endif %}
+		respond 403
+	}
+}
+{% endfor %}
+{% else %}
+https://:443 {
+	bind {{ lan.address }}
+	tls /certs/tls.crt /certs/tls.key
+
+	route {
+{{ reject_spoofing() }}
 {% set household = lan.clients.household + lan.clients.admin %}
 {% set sources = {'display': lan.clients.restricted + household, 'household': household, 'admin': lan.clients.admin} %}
 {% for service in lan.services %}
@@ -32,3 +67,4 @@ https://:443 {
 		respond 403
 	}
 }
+{% endif %}

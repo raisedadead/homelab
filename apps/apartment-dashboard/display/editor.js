@@ -74,7 +74,7 @@ function decode(text, base, digest) {
 
 // A portable file includes every alias, icon and explicit unplacement. Browser
 // storage needs only the differences from this exact artwork and roster.
-function preferences(layout, digest, base) {
+function preferences(layout, digest, base, mode = 'preview') {
   function entries(items, originals) {
     // Listed IDs come first on import, even when the only edit was a name.
     // Omit an untouched list or retain its complete order, never a subset.
@@ -109,9 +109,9 @@ function preferences(layout, digest, base) {
     if (!base || pin?.x !== old?.x || pin?.y !== old?.y) pins.push(pin ?? { id });
   }
 
-  if (base && !rooms.length && !devices.length && !pins.length) return null;
+  if (mode === 'preview' && base && !rooms.length && !devices.length && !pins.length) return null;
 
-  return JSON.stringify({ version: 1, mode: 'preview', plan_sha256: digest, rooms, devices, pins });
+  return JSON.stringify({ version: 1, mode, plan_sha256: digest, rooms, devices, pins });
 }
 
 export function layoutEditor(roster, image, { digest, scope }, apply) {
@@ -174,7 +174,21 @@ export function layoutEditor(roster, image, { digest, scope }, apply) {
   return { trigger, get initial() { return saved ?? base; }, close() { dialog?.close(); } };
 }
 
-function editorDialog(current, base, image, digest, save) {
+// This entry point is bundled only by the offline operator CLI. The browser
+// returns a single preferences document, never a file handle or a write API.
+export function authorLayout({ current, base, image, digest, icons }) {
+  return new Promise(resolve => {
+    const dialog = editorDialog(current, base, image, digest, draft => {
+      dialog.inert = true;
+      resolve(preferences(draft, digest, base, 'live'));
+    }, icons);
+    dialog.onclose = () => resolve(null);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+function editorDialog(current, base, image, digest, save, icons) {
   const dialog = element('dialog', 'layout-editor');
   dialog.setAttribute('aria-labelledby', 'layout-title');
 
@@ -187,7 +201,8 @@ function editorDialog(current, base, image, digest, save) {
         <button aria-label="Move ${key} down" title="Move ${key} down">${icon('down')}</button>
       </div>
       <label for="${key}-name">${title} name</label>
-      <input id="${key}-name" type="text" spellcheck="false" maxlength="256">
+      <input id="${key}-name" type="text" autocomplete="off" spellcheck="false" maxlength="256">
+      ${icons ? `<label for="${key}-icon">${title} icon</label><select id="${key}-icon"></select>` : ''}
     </section>`;
 
   dialog.innerHTML = `
@@ -208,12 +223,13 @@ function editorDialog(current, base, image, digest, save) {
     </div>
     <p role="status"></p>
     <footer>
+      ${icons ? '<p>Save updates preferences on this Mac. The published display stays unchanged.</p>' : `
       <p>Save in this browser only. Exported files include names and positions. Keep them private.</p>
       <div class="layout-actions">
         <button data-import>${icon('arrow')}Import</button>
         <input type="file" accept=".json,application/json" hidden>
         <button data-export>${icon('arrow')}Export</button>
-      </div>
+      </div>`}
     </footer>`;
   const find = selector => dialog.querySelector(selector);
   const status = find('[role=status]');
@@ -234,6 +250,22 @@ function editorDialog(current, base, image, digest, save) {
     const buttons = section.querySelectorAll('button');
     const originals = index(source);
     let selected, items;
+    const glyph = section.querySelector('select[id$="-icon"]');
+
+    if (glyph) {
+      const choices = section === fields.firstElementChild ? icons.room : icons.fixture;
+      glyph.add(new Option('Use original', ''));
+
+      for (const key of choices) {
+        const title = key[0].toUpperCase() + key.slice(1).replace(/[A-Z]/g, letter => ` ${letter.toLowerCase()}`);
+        glyph.add(new Option(title, key));
+      }
+
+      glyph.onchange = () => {
+        selected.icon = glyph.value || originals.get(selected.id).icon;
+        draw();
+      };
+    }
 
     function show(list, item = list[0]) {
       section.hidden = !item;
@@ -246,6 +278,7 @@ function editorDialog(current, base, image, digest, save) {
       select.value = item.id;
       name.value = item.name;
       name.placeholder = originals.get(item.id).name;
+      if (glyph) glyph.value = item.icon ?? '';
       buttons[0].setAttribute('aria-disabled', item === list[0]);
       buttons[1].setAttribute('aria-disabled', item === list.at(-1));
     }
@@ -418,6 +451,10 @@ function editorDialog(current, base, image, digest, save) {
     if (error) label(status, error);
   };
 
+  update();
+
+  if (icons) return dialog;
+
   find('[data-export]').onclick = () => {
     if (!valid()) return;
     const link = document.createElement('a');
@@ -451,8 +488,6 @@ function editorDialog(current, base, image, digest, save) {
     if (layout) replace(layout, 'Imported into draft. Save to keep it.');
     else label(status, 'Invalid layout or wrong plan or devices. Draft unchanged.');
   };
-
-  update();
 
   return dialog;
 }

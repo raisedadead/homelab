@@ -6,6 +6,7 @@ import unittest
 from hashlib import sha256
 from pathlib import Path
 
+from scripts.display_author import Conflict, open_layout, save_layout
 from scripts.display_package import (
     build_package,
     default_preferences,
@@ -144,6 +145,55 @@ class DisplayPackageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build_package(self.source, PLAN, self.prefs | edit, self.output)
         self.assertFalse(self.output.exists())
+
+    def test_live_author_rejects_stale_invalid_and_unsafe_replacements(self):
+        identity = 'fictional-stable-entry'
+        key = 'd' + digest(identity.encode())[:12]
+        source = self.source | {
+            'mode': 'live', 'devices': [self.source['devices'][0] | {'id': key}], 'pins': [],
+            'bindings': [{'id': key, 'registry_id': identity, 'verified': True}],
+        }
+        prefs = default_preferences(source)
+        source_file, plan, path = (self.root / name for name in ('source.json', 'plan.svg', 'preferences.json'))
+        save(source_file, encode(source))
+        save(plan, PLAN)
+        save(path, encode(prefs))
+        session = open_layout(self.root)
+        self.assertNotIn(identity.encode(), encode(session))
+        self.assertNotIn(b'bindings', encode(session))
+        base = session['revision']
+        for edit in [
+            {'mode': 'preview'}, {'bindings': []}, {'rooms': [{'id': 'a', 'name': chr(0x202E)}]},
+            {'devices': [{'id': key, 'room': 'b'}]}, {'devices': [{'id': key, 'icon': 'speaker'}]},
+            {'devices': [{'id': key, 'on': True}]}, {'devices': [{'id': 'other'}]},
+            {'pins': [{'id': key, 'x': 1.1, 'y': .1}]}, {'pins': [{'id': 'other'}]},
+        ]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                save_layout(self.root, base, prefs | edit)
+            self.assertEqual(path.read_bytes(), encode(prefs))
+
+        draft = prefs | {'devices': [{'id': key, 'icon': 'wall', 'name': 'Gallery'}]}
+        for target in (plan, source_file):
+            original = target.read_bytes()
+            save(target, original + b' ')
+            with self.assertRaises(Conflict):
+                save_layout(self.root, base, draft)
+            self.assertEqual(path.read_bytes(), encode(prefs))
+            save(target, original)
+
+        with path.open('rb') as previous:
+            save_layout(self.root, base, draft)
+            self.assertEqual(previous.read(), encode(prefs))
+        with self.assertRaises(Conflict):
+            save_layout(self.root, base, prefs)
+        self.assertEqual(path.read_bytes(), encode(draft))
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        updated = open_layout(self.root)
+        self.assertEqual(updated['current']['devices'][0]['icon'], 'wall')
+        save(self.root / 'manifest.json', b'{}')
+        with self.assertRaises(ValueError):
+            save_layout(self.root, updated['revision'], prefs)
+        self.assertEqual(path.read_bytes(), encode(draft))
 
     def test_live_requires_verified_registry_hash_and_no_preview_payload(self):
         identity = 'fictional-stable-entry'

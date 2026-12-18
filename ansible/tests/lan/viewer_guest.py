@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import socket
 import ssl
 import sys
 from hashlib import sha256
@@ -61,8 +62,45 @@ def _check_stream(ws, mode, key, missing):
     assert frame == expected, 'Unexpected viewer snapshot'
 
 
+def _pilot(context, denied):
+    edge = '172.29.73.2'
+    if denied:
+        # Require an explicit REFUSED for the display A query, not a DNS timeout.
+        name = b''.join(bytes([len(label)]) + label.encode() for label in HOST.split('.'))
+        query = bytes.fromhex('1234 0100 0001 0000 0000 0000') + name + bytes.fromhex('00 0001 0001')
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns:
+            dns.settimeout(3)
+            dns.connect((edge, 53))
+            dns.send(query)
+            reply = dns.recv(512)
+            assert reply[:2] == query[:2] and reply[2] & 128 and reply[3] & 15 == 5
+            assert reply[6:8] == b'\0\0'
+    else:
+        assert socket.gethostbyname_ex(HOST)[2] == [edge]
+        for name in ('home.lan.example.test', 'home.example.test', 'console.lan.example.test',
+                     'trial.lan.example.test', 'other.lan.example.test'):
+            try:
+                socket.gethostbyname(name)
+            except socket.gaierror:
+                continue
+            raise AssertionError(f'Unexpected pilot DNS answer for {name}')
+
+    # The denied client knows the address but must still pass normal TLS verification.
+    with (
+        socket.create_connection((edge if denied else HOST, 443), timeout=4) as raw,
+        context.wrap_socket(raw, server_hostname=HOST) as tls,
+    ):
+        assert tls.getpeercert()['subjectAltName'] == (('DNS', HOST),)
+        if denied:
+            tls.sendall(f'GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n'.encode())
+            with tls.makefile('rb') as response:
+                assert response.readline().startswith(b'HTTP/1.1 403 ')
+
+
 def probe(mode):
     context = ssl.create_default_context(cafile='/ca.crt')
+    if mode in ('pilot', 'denied'):
+        return _pilot(context, mode == 'denied')
 
     def get(path, status, headers):
         http = HTTPSConnection(HOST, context=context, timeout=4)

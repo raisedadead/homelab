@@ -49,11 +49,19 @@ class LocalEngine(activate.Docker):
             return self.item['Id'].encode() if self.item else b''
         if args[:2] == ('container', 'inspect'):
             return json.dumps([self.item]).encode()
-        if args[:3] == ('container', 'update', '--restart=unless-stopped') and args[3:] == (self.existing_item['Id'],):
-            self.existing_item['HostConfig']['RestartPolicy']['Name'] = 'unless-stopped'
+        if args[:2] == ('container', 'update') and args[3:] == (self.existing_item['Id'],):
+            if args[2] not in ('--restart=unless-stopped', '--restart=no'):
+                raise AssertionError('Unexpected restart policy')
+            self.existing_item['HostConfig']['RestartPolicy']['Name'] = args[2].split('=')[1]
+            if self.failure == 'cut-after-disarm':
+                raise PowerCut
             return b''
         if args[:3] == ('container', 'rm', '--force') and args[3] == self.existing_item['Id']:
+            if self.failure == 'remove':
+                raise subprocess.CalledProcessError(1, args)
             self.item = None
+            if self.failure == 'cut-after-remove':
+                raise PowerCut
             return b''
         if args[0] == 'exec' and args[1] == self.existing_item['Id']:
             if self.failure == 'power-cut':
@@ -67,10 +75,16 @@ class LocalEngine(activate.Docker):
             raise AssertionError('Expected Compose with a pinned release environment')
         path = args[args.index('-f') + 1]
         image = 'sha256:' + extra['DISPLAY_IMAGE_SHA256']
+        config_hash = sha256(Path(path).read_bytes()).hexdigest()
+        if args[-2:] == ('config', '--hash=display'):
+            return f'display {config_hash}\n'.encode()
         if 'config' in args:
             service = {'image': image, 'network_mode': 'none', 'pull_policy': 'never', 'restart': 'no'}
+            if extra['DISPLAY_HA_ORIGIN']:
+                service['environment'] = {'DISPLAY_HA_ORIGIN': extra['DISPLAY_HA_ORIGIN']}
             return json.dumps({'name': self.project, 'services': {'display': service}}).encode()
-        if ('up' not in args or '--no-build' not in args or args[args.index('--pull') + 1] != 'never'
+        if ('up' not in args or '--no-build' not in args or '--force-recreate' not in args
+                or args[args.index('--pull') + 1] != 'never'
                 or '--wait' not in args or args[-1] != 'display'):
             raise AssertionError('Expected an offline health-gated switch')
         self.starts.append((Path(path).read_bytes(), extra))
@@ -80,6 +94,8 @@ class LocalEngine(activate.Docker):
         self.item = {
             'Id': f'{len(self.starts):064x}', 'Name': f'/{self.project}-display-1',
             'Config': {'Labels': {'com.docker.compose.project': self.project, 'com.docker.compose.service': 'display',
+                                  'com.docker.compose.oneoff': 'False', 'com.docker.compose.container-number': '1',
+                                  'com.docker.compose.config-hash': config_hash,
                                   'com.docker.compose.project.config_files': path}},
             'HostConfig': {'NetworkMode': 'none', 'RestartPolicy': {'Name': 'no'}},
             'Image': 'sha256:' + 'f' * 64 if failure == 'wrong' else image,
@@ -111,10 +127,15 @@ class GatewayActivation(unittest.TestCase):
         return {'image': image, 'revision': revision, 'timesync_uid': 4242,
                 'origin': f'https://{digest}.example.test', 'compose_sha256': sha256(path.read_bytes()).hexdigest()}
 
-    def run_action(self, release, path=None, *, action='deploy', expected='none', expected_pending=None):
+    def run_action(self, release, path=None, *, action='deploy', expected='none', expected_pending=None,
+                   expected_container=None, expected_mount=None):
         request = dict(release, action=action, expected_current=expected)
         if expected_pending is not None:
             request['expected_pending'] = expected_pending
+        if expected_container is not None:
+            request['expected_container'] = expected_container
+        if expected_mount is not None:
+            request['expected_mount'] = expected_mount
         return activate.transact(request, self.root / path if path else None, root=self.root, docker=self.engine)
 
     def upgrade(self):
@@ -146,7 +167,8 @@ class GatewayActivation(unittest.TestCase):
         first, second = self.upgrade()
         original = self.engine.starts[0]
         self.assertEqual(original[1], {'DISPLAY_IMAGE_SHA256': '1' * 64, 'DISPLAY_REVISION': self.first['revision'],
-                                       'DISPLAY_ORIGIN': self.first['origin'], 'TIMESYNC_UID': '4242'})
+                                       'DISPLAY_ORIGIN': self.first['origin'], 'TIMESYNC_UID': '4242',
+                                       'DISPLAY_HA_ORIGIN': ''})
         viewers.write_bytes(b'revoked')
         (self.root / 'a').unlink()
         result = self.run_action(self.first, action='rollback', expected=second)
@@ -154,6 +176,29 @@ class GatewayActivation(unittest.TestCase):
         self.assertEqual(self.engine.starts[-1], original)
         self.assertEqual(viewers.read_bytes(), b'revoked')
         self.assertEqual(self.engine.existing_item['Image'], self.engine.images[self.first['image']]['Id'])
+
+    def test_only_the_exact_retained_parent_can_be_restored(self):
+        embedded = self.first | {'ha_origin': 'https://ha.example.test'}
+        parent = self.run_action(embedded, 'a')['current']
+        standalone = self.run_action(self.first, 'a', expected=parent)['current']
+        self.assertNotEqual(parent, standalone)
+        self.assertEqual(self.engine.starts[-1][1]['DISPLAY_HA_ORIGIN'], '')
+        for other in (self.first, embedded | {'ha_origin': 'https://other.example.test'}):
+            with self.assertRaises(activate.ActivationError):
+                self.run_action(other, action='rollback', expected=standalone)
+        self.run_action(embedded, action='rollback', expected=standalone)
+        self.assertEqual(self.engine.starts[-1][1]['DISPLAY_HA_ORIGIN'], embedded['ha_origin'])
+
+    def test_parent_requires_exact_distinct_https_sibling(self):
+        for invalid in (None, '', self.first['origin'], 'https://ha.test', 'http://ha.example.test',
+                        'https://ha.example.test:443', 'https://ha.example.test/', 'https://ha.example.test\n',
+                        'https://HA.example.test', 'https://*.example.test', 'https://-ha.example.test',
+                        'https://ha.other.test', 'https://sub.ha.example.test', 'https://a@ha.example.test'):
+            with self.subTest(parent=invalid), self.assertRaises(activate.ActivationError):
+                self.run_action(self.first | {'ha_origin': invalid}, 'a', action='plan')
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first | {'origin': 'https://a.test', 'ha_origin': 'https://ha.test'}, 'a', action='plan')
+        self.assertFalse(self.engine.calls)
 
     def test_missing_rollback_package_and_failed_rollback_leave_current_selected(self):
         first, second = self.upgrade()
@@ -191,6 +236,37 @@ class GatewayActivation(unittest.TestCase):
         self.assertEqual(repair, retry | {'changed': True})
         self.assertTrue(self.engine.existing_item['State']['Running'])
 
+    def test_recreation_binds_active_container_and_installed_file_without_rotating_history(self):
+        first, second = self.upgrade()
+        token = self.root / 'token'
+        token.write_bytes(b'fixture')
+        plan = self.run_action(self.second, action='plan-recreate')
+        approval = {'action': 'recreate', 'expected': second, 'expected_container': plan['container'],
+                    'expected_mount': plan['mount']}
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, **approval)
+        replacement = self.root / 'replacement'
+        replacement.write_bytes(b'replacement')
+        replacement.replace(token)
+        with self.assertRaisesRegex(activate.ActivationError, 'mount changed'):
+            self.run_action(self.second, **approval)
+        self.assertEqual(len(self.engine.starts), 2)
+        approval['expected_mount'] = self.run_action(self.second, action='plan-recreate')['mount']
+        result = self.run_action(self.second, **approval)
+        self.assertEqual(result, {'current': second, 'previous': first, 'changed': True})
+        cid = self.engine.existing_item['Id']
+        self.assertNotEqual(cid, plan['container'])
+        self.assertIn(('exec', cid, '/gateway', 'ready', self.second['origin']), self.engine.calls)
+        with self.assertRaisesRegex(activate.ActivationError, 'container changed'):
+            self.run_action(self.second, **approval)
+        self.assertEqual(len(self.engine.starts), 3)
+        approval['expected_container'] = cid
+        self.engine.failure = 'disconnected'
+        with self.assertRaisesRegex(activate.ActivationError, 'check installed token'):
+            self.run_action(self.second, **approval)
+        self.assertEqual(token.read_bytes(), b'replacement')
+        self.assertEqual(self.run_action(self.first, action='plan')['current'], second)
+
     def test_missing_prior_or_untrusted_candidate_image_never_interrupts_service(self):
         first = self.run_action(self.first, 'a')['current']
         image = self.second['image']
@@ -205,6 +281,122 @@ class GatewayActivation(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_action(self.second, 'b', expected=first)
         self.assertEqual(len(self.engine.starts), 1)
+
+    def withdrawal(self):
+        first = self.run_action(self.first, 'a')['current']
+        self.engine.calls.clear()
+        plan = self.run_action(self.first, action='plan-withdraw')
+        self.assertEqual(plan, {'current': first, 'previous': 'none', 'candidate': first,
+                                'container': self.engine.existing_item['Id'], 'changed': False})
+        self.assertFalse(any(call[1] in ('update', 'rm') for call in self.engine.calls))
+        return {'action': 'withdraw', 'expected': first, 'expected_container': plan['container']}
+
+    def test_withdraw_disarms_and_removes_only_the_gateway_without_revoking_viewers(self):
+        approval = self.withdrawal()
+        cid = approval['expected_container']
+        viewers = self.root / 'state'
+        viewers.mkdir()
+        (viewers / 'grant').write_bytes(b'paired')
+        self.engine.existing_item['State']['Health']['Status'] = 'unhealthy'
+        (self.root / 'a').unlink()
+        with patch.object(self.engine, 'check_paths', side_effect=AssertionError('Runtime inputs offline')):
+            result = self.run_action(self.first, **approval)
+        self.assertEqual(result, {'current': 'none', 'previous': 'none', 'changed': True})
+        self.assertIsNone(self.engine.item)
+        self.assertEqual((viewers / 'grant').read_bytes(), b'paired')
+        self.assertEqual(activate.retained(self.root / 'releases', approval['expected']), self.first)
+        self.assertIn(self.first['image'], self.engine.images)
+        self.assertFalse(any(call[0] == 'exec' or 'up' in call for call in self.engine.calls))
+        self.assertLess(self.engine.calls.index(('container', 'update', '--restart=no', cid)),
+                        self.engine.calls.index(('container', 'rm', '--force', cid)))
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, **approval)
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, action='plan-withdraw')
+
+    def test_withdraw_requires_exact_selection_and_no_predecessor_or_pending_trial(self):
+        approval = self.withdrawal()
+        self.engine.calls.clear()
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, action='withdraw', expected=approval['expected'])
+        for change in ({'expected': 'none'}, {'path': 'a'}):
+            with self.subTest(change=change), self.assertRaises(activate.ActivationError):
+                self.run_action(self.first, **(approval | change))
+        for change in ({'compose_sha256': 'f' * 64}, {'revision': 'f' * 64}, {'origin': self.second['origin']},
+                       {'timesync_uid': 0}, {'image': self.second['image']}):
+            with self.subTest(change=change), self.assertRaises(activate.ActivationError):
+                self.run_action(self.first | change, **approval)
+        self.assertFalse(self.engine.calls)
+        trial = self.interrupt(self.second, 'b', approval['expected'])
+        for request in ({'action': 'plan-withdraw'}, approval):
+            with self.assertRaises(activate.ActivationError):
+                self.run_action(self.first, **request)
+        self.assertIs(self.engine.item, trial)
+        second = self.run_action(self.second, 'b', expected=approval['expected'])['current']
+        self.engine.calls.clear()
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, action='plan-withdraw')
+        with self.assertRaises(activate.ActivationError):
+            self.run_action(self.second, action='withdraw', expected=second,
+                            expected_container=self.engine.existing_item['Id'])
+        self.assertFalse(self.engine.calls)
+
+    def test_withdraw_refuses_missing_recreated_foreign_or_drifted_container_before_disarm(self):
+        approval = self.withdrawal()
+        item = self.engine.existing_item
+        labels = item['Config']['Labels']
+        with patch.object(self.engine, 'item', None), self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, **approval)
+        for obj, change in ((item, {'Id': 'e' * 64}), (item, {'Image': 'sha256:' + 'f' * 64}),
+                            (labels, {'com.docker.compose.project.config_files': '/other/compose.yaml'}),
+                            (labels, {'com.docker.compose.config-hash': 'f' * 64}),
+                            (labels, {'com.docker.compose.oneoff': 'True'}),
+                            (self.engine.images[self.first['image']], {'RepoDigests': []})):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(activate.ActivationError):
+                self.run_action(self.first, **approval)
+        self.assertIs(self.engine.item, item)
+        self.assertFalse(any(call[1] in ('update', 'rm') for call in self.engine.calls))
+
+    def test_withdraw_interrupted_before_journal_can_be_replanned_with_restart_off(self):
+        approval = self.withdrawal()
+        self.engine.failure = 'cut-after-disarm'
+        with self.assertRaises(PowerCut):
+            self.run_action(self.first, **approval)
+        self.assertEqual(self.engine.existing_item['HostConfig']['RestartPolicy']['Name'], 'no')
+        plan = self.run_action(self.first, action='plan-withdraw')
+        self.assertEqual(plan['container'], approval['expected_container'])
+        self.engine.failure = None
+        self.run_action(self.first, **approval)
+        self.assertIsNone(self.engine.item)
+
+    def test_failed_withdrawal_recovery_refuses_a_replacement_and_never_restarts(self):
+        approval = self.withdrawal()
+        self.engine.failure = 'remove'
+        with self.assertRaisesRegex(activate.ActivationError, 'recovery failed'):
+            self.run_action(self.first, **approval)
+        item = self.engine.existing_item
+        self.assertEqual(item['HostConfig']['RestartPolicy']['Name'], 'no')
+        self.engine.failure = None
+        plan = self.run_action(self.first, action='plan-recover')
+        self.assertEqual((plan['current'], plan['pending']), ('none', approval['expected']))
+        with patch.dict(item, Id='d' * 64), self.assertRaises(activate.ActivationError):
+            self.run_action(self.first, action='recover', expected_pending=plan['pending'])
+        self.assertIs(self.engine.item, item)
+        self.run_action(self.first, action='recover', expected_pending=plan['pending'])
+        self.assertIsNone(self.engine.item)
+        self.assertEqual(len(self.engine.starts), 1)
+
+    def test_power_cut_after_withdrawal_removal_recovers_only_the_journal(self):
+        approval = self.withdrawal()
+        self.engine.failure = 'cut-after-remove'
+        with self.assertRaises(PowerCut):
+            self.run_action(self.first, **approval)
+        self.assertIsNone(self.engine.item)
+        self.engine.calls.clear()
+        result = self.run_action(self.first, action='recover', expected_pending=approval['expected'])
+        self.assertEqual(result, {'current': 'none', 'previous': 'none', 'changed': True})
+        self.assertFalse((self.root / 'releases' / 'state.json').exists())
+        self.assertTrue(all(call[:2] == ('container', 'ls') for call in self.engine.calls))
 
     def test_failed_initial_activation_removes_only_its_container(self):
         self.engine.failure = 'disconnected'
@@ -411,8 +603,8 @@ class GatewayActivation(unittest.TestCase):
         self.assertFalse(self.engine.calls)
 
     def test_relay_mount_must_be_root_controlled_and_private_to_the_viewer(self):
-        def inode(mode, uid=0, gid=0, links=1):
-            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid, st_nlink=links)
+        def inode(mode, uid=0, gid=0, links=1, size=10):
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid, st_nlink=links, st_size=size)
 
         packages = activate.ROOT / 'packages'
         clock = Path('/run/systemd/timesync')
@@ -433,7 +625,18 @@ class GatewayActivation(unittest.TestCase):
                 with self.subTest(mode=mode, gid=gid):
                     mounts[relay] = inode(stat.S_IFDIR | mode, gid=gid)
                     self.assertEqual(self.engine.prepare(self.root / 'a', self.first), 'sha256:' + '1' * 64)
+            for mode, gid in ((0o711, 0), (0o710, 10001)):
+                mounts[clock] = inode(stat.S_IFDIR | mode, self.first['timesync_uid'], gid)
+                self.assertEqual(self.engine.prepare(self.root / 'a', self.first), 'sha256:' + '1' * 64)
             self.engine.calls.clear()
+            for mode, gid in ((0o700, 0), (0o710, 0), (0o701, 10001)):
+                inaccessible = inode(stat.S_IFDIR | mode, self.first['timesync_uid'], gid)
+                with patch.dict(mounts, {clock: inaccessible}), self.assertRaisesRegex(activate.ActivationError, 'clock'):
+                    self.engine.prepare(self.root / 'a', self.first)
+            for size in (0, 4098):
+                bad_token = inode(stat.S_IFREG | 0o400, 10001, size=size)
+                with patch.dict(mounts, {activate.ROOT / 'token': bad_token}), self.assertRaises(activate.ActivationError):
+                    self.engine.prepare(self.root / 'a', self.first)
             for bad in (inode(stat.S_IFDIR | 0o755, 10001), inode(stat.S_IFDIR | 0o775), inode(stat.S_IFDIR | 0o757),
                         inode(stat.S_IFDIR | 0o750), inode(stat.S_IFDIR | 0o701, gid=10001),
                         inode(stat.S_IFDIR | 0o1755), inode(stat.S_IFLNK | 0o755)):

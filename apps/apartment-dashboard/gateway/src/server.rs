@@ -32,7 +32,7 @@ use tokio::{
     time::{Instant, sleep, sleep_until, timeout},
 };
 
-use crate::{DATABASE, SOCKET, access::Access, assets, authority, feed, hex, package};
+use crate::{DATABASE, SOCKET, access::Access, assets, authority, feed, ha_origin, hex, package};
 
 const SECOND: Duration = Duration::from_secs(1);
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
@@ -51,8 +51,15 @@ impl Clock {
     }
 }
 
-fn synchronized() -> Result<()> {
-    let marker = Path::new("/run/systemd/timesync/synchronized");
+async fn wait_for_sync(marker: &Path) -> Result<()> {
+    // A dangling link is an invalid marker, not a reason to wait for first sync.
+    while matches!(marker.symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound) {
+        sleep(SECOND).await;
+    }
+    synchronized(marker)
+}
+
+fn synchronized(marker: &Path) -> Result<()> {
     ensure!(marker.canonicalize()? == marker);
     let info = marker.symlink_metadata()?;
     // SAFETY: geteuid has no preconditions.
@@ -102,30 +109,58 @@ async fn bind(path: &Path) -> Result<(File, UnixListener)> {
     Ok((lock, listener))
 }
 
+fn policy(origin: &str, revision: &str, parent: Option<&str>) -> String {
+    let mut hash = Sha256::new()
+        .chain_update(origin)
+        .chain_update([0])
+        .chain_update(revision);
+    if let Some(parent) = parent {
+        hash.update([0]);
+        hash.update(parent);
+    }
+    hex(&hash.finalize())
+}
+
+fn csp(host: &str, ancestor: &str) -> Result<HeaderValue> {
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data:; connect-src 'self' wss://{host}/v1; \
+         frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'; object-src 'none'"
+    );
+    Ok(policy.parse()?)
+}
+
 pub async fn serve(origin: &str, revision: &str) -> Result<()> {
     let host = authority(origin)?;
+    let parent = ha_origin(host)?;
+    let marker = Path::new("/run/systemd/timesync/synchronized");
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        _ = terminate.recv() => return Ok(()),
+        result = timeout(60 * SECOND, wait_for_sync(marker)) => result??,
+    }
     let clock = Clock {
         wall: SystemTime::now(),
         monotonic: Instant::now(),
     };
-    synchronized()?;
     let package = package::load(Path::new("/package"), revision)?;
     feed::validate_token()?;
-    let mut terminate = signal(SignalKind::terminate())?;
     let (_lock, listener) = bind(Path::new(SOCKET)).await?;
     let access = Access::open(Path::new(DATABASE))?;
-    let policy = Sha256::new()
-        .chain_update(origin)
-        .chain_update([0])
-        .chain_update(revision)
-        .finalize();
-    access.bind(&hex(&policy))?;
+    access.bind(&policy(origin, revision, parent.as_deref()))?;
     let (tx, frames) = watch::channel("null".to_owned());
     let gateway = Arc::new(Gateway {
-        origin: origin.into(), host: host.into(), clock,
-        csp: format!("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://{host}/v1; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'").parse()?,
-        roster: package.roster.into(), plan: package.plan.into(), access: Arc::new(access),
-        attempts: Mutex::default(), streams: Arc::new(Semaphore::new(16)), frames,
+        origin: origin.into(),
+        host: host.into(),
+        clock,
+        csp: csp(host, "'none'")?,
+        embedded: parent.as_deref().map(|p| csp(host, p)).transpose()?,
+        roster: package.roster.into(),
+        plan: package.plan.into(),
+        access: Arc::new(access),
+        attempts: Mutex::default(),
+        streams: Arc::new(Semaphore::new(16)),
+        frames,
     });
     let worker = tokio::spawn(feed::watch(package.ids, package.bindings, tx));
     tokio::select! {
@@ -136,7 +171,7 @@ pub async fn serve(origin: &str, revision: &str) -> Result<()> {
             loop {
                 sleep(15 * SECOND).await;
                 ensure!(gateway.clock.stable());
-                synchronized()?;
+                synchronized(marker)?;
             }
         } => result,
     }
@@ -147,6 +182,7 @@ struct Gateway {
     host: String,
     clock: Clock,
     csp: HeaderValue,
+    embedded: Option<HeaderValue>,
     roster: Bytes,
     plan: Bytes,
     access: Arc<Access>,
@@ -235,13 +271,20 @@ impl Gateway {
                 "permissions-policy",
                 "camera=(), microphone=(), geolocation=()",
             ),
-            ("x-frame-options", "DENY"),
         ] {
             headers.insert(key, HeaderValue::from_static(value));
         }
-        headers.insert("content-security-policy", if parts.uri.path() == "/plan.svg" {
-            HeaderValue::from_static("sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-        } else { self.csp.clone() });
+        if !headers.contains_key("content-security-policy") {
+            headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+            let policy = if parts.uri.path() == "/plan.svg" {
+                HeaderValue::from_static(
+                    "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                )
+            } else {
+                self.csp.clone()
+            };
+            headers.insert("content-security-policy", policy);
+        }
         Ok(response)
     }
 
@@ -308,7 +351,17 @@ impl Gateway {
                 (mime, Bytes::from_static(body))
             }
         };
-        Ok(([("content-type", format!("{mime}; charset=utf-8"))], bytes).into_response())
+        let content_type = format!("{mime}; charset=utf-8");
+        let mut response = ([("content-type", content_type)], bytes).into_response();
+        // Anonymous root resolves to /pair.html, never the authenticated shell.
+        if route == "/"
+            && let Some(policy) = &self.embedded
+        {
+            response
+                .headers_mut()
+                .insert("content-security-policy", policy.clone());
+        }
+        Ok(response)
     }
 
     async fn authenticated(&self, secret: &Arc<str>) -> bool {
@@ -343,12 +396,14 @@ impl Gateway {
         }
         let access = self.access.clone();
         let code = code.to_owned();
-        let secret = spawn_blocking(move || access.redeem(&code))
+        let (secret, max_age) = spawn_blocking(move || access.redeem(&code))
             .await
             .map_err(|_| UNAVAILABLE)?
             .map_err(|_| UNAVAILABLE)?
             .ok_or(DENIED)?;
-        let cookie = format!("__Host-display={secret}; Secure; HttpOnly; Path=/; SameSite=Strict");
+        let cookie = format!(
+            "__Host-display={secret}; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age={max_age}"
+        );
         Ok(([("set-cookie", cookie)], "Paired").into_response())
     }
 
@@ -430,6 +485,33 @@ impl Gateway {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[tokio::test]
+    async fn startup_waits_only_for_absence_not_an_invalid_clock_marker() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let marker = temp.path().join("synchronized");
+        assert!(synchronized(&marker).is_err());
+        let short = Duration::from_millis(20);
+        assert!(timeout(short, wait_for_sync(&marker)).await.is_err());
+        symlink("absent", &marker)?;
+        assert!(timeout(short, wait_for_sync(&marker)).await?.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn embedding_policy_fences_grants_but_standalone_retains_the_legacy_digest() {
+        let origin = "https://display.lan.test";
+        let revision = "a".repeat(64);
+        let standalone = policy(origin, &revision, None);
+        assert_eq!(
+            standalone,
+            hex(&Sha256::digest(format!("{origin}\0{revision}")))
+        );
+        let paired = policy(origin, &revision, Some("https://ha.lan.test"));
+        assert_ne!(paired, standalone);
+        let changed = policy(origin, &revision, Some("https://alt.lan.test"));
+        assert_ne!(paired, changed);
+    }
 
     #[tokio::test]
     async fn only_abandoned_sockets_in_an_exclusive_private_directory_are_replaced() -> Result<()> {

@@ -101,7 +101,20 @@ print(json.dumps({p.name: p.read_text() for p in directory.iterdir()}))
 ''', work, data=identity)
 
 
-def run(lab, docker, base, image, ha_image):
+def _pilot_services(lab, client):
+    # Like the LAN host, Unbound and Caddy listen on one address, on different ports.
+    resolver = yaml.safe_load((HERE / 'dns_docker.yml').read_text())['services']['resolver']
+    del resolver['networks']
+    resolver['network_mode'] = 'service:edge'
+    (lab / 'unbound.conf').write_bytes((lab / 'config/unbound.conf').read_bytes())
+    # Bypass Docker's embedded DNS so Unbound sees the actual /32 source.
+    (lab / 'resolv.conf').write_text('nameserver 172.29.73.2\n')
+    client['volumes'].append(f'{lab}/resolv.conf:/etc/resolv.conf:ro')
+    denied = client | {'networks': {'front': {'ipv4_address': '172.29.73.34'}}}
+    return {'resolver': resolver, 'denied': denied}
+
+
+def run(lab, docker, base, image, ha_image, display_pilot):
     edge = yaml.safe_load((HERE / 'edge.yml').read_text())
     viewer = yaml.safe_load((APP / 'gateway/compose.yaml').read_text())['services']['display']
     # Preserve production options, entrypoint, command and healthcheck. Replace
@@ -133,7 +146,6 @@ def run(lab, docker, base, image, ha_image):
     else:
         fixture = isolated | {'command': ['serve'], 'volumes': [*guest['volumes'], 'ha:/run/display-ha']}
     client = guest | {'networks': {'front': {'ipv4_address': '172.29.73.33'}},
-                      'extra_hosts': [f'{HOST}:172.29.73.2'],
                       'volumes': [*guest['volumes'], f'{lab}/ca.crt:/ca.crt:ro']}
     setup = isolated | {'user': '0', 'cap_add': ['CHOWN'], 'entrypoint': ['python', '-IB', '-c', OWNERS],
                         'volumes': [f'{k}:{v}' for k, v in (mounts | {'clock': '/clock', 'token': '/token'}).items()]}
@@ -145,7 +157,7 @@ def run(lab, docker, base, image, ha_image):
     config = lab / 'compose.json'
     config.write_text(json.dumps(compose))
     env = {**os.environ, 'LAB': str(lab), 'TIMESYNC_UID': '0', 'DISPLAY_IMAGE_SHA256': image.removeprefix('sha256:'),
-           'DISPLAY_ORIGIN': f'https://{HOST}'}
+           'DISPLAY_ORIGIN': f'https://{HOST}', 'DISPLAY_HA_ORIGIN': ''}
 
     def invoke(*args, data=None, timeout=30):
         return subprocess.run([*docker, 'compose', '--env-file', os.devnull, '-p', lab.name, '-f', config, *args],
@@ -174,8 +186,17 @@ def run(lab, docker, base, image, ha_image):
         if ha_image:
             client['environment'] = {'DISPLAY_KEY': json.loads(files['roster.json'])['devices'][0]['id']}
         services.update(edge=proxy, display=viewer, client=client)
+        targets = ['display', 'edge']
+        if display_pilot:
+            services.update(_pilot_services(lab, client))
+            targets.append('resolver')
+        else:
+            client['extra_hosts'] = [f'{HOST}:172.29.73.2']
         config.write_text(json.dumps(compose))
-        invoke('up', '--pull', 'never', '--no-build', '--wait', '--wait-timeout', '12', 'display', 'edge')
+        invoke('up', '--pull', 'never', '--no-build', '--wait', '--wait-timeout', '12', *targets)
+        if display_pilot:
+            invoke('run', '--rm', '-T', 'client', 'pilot')
+            invoke('run', '--rm', '-T', 'denied', 'denied')
         grant = invoke('exec', '-T', 'display', '/gateway', 'issue', 'lab', '60')
         session = probe('ha-pair' if ha_image else 'probe', grant)
         if ha_image:
@@ -196,6 +217,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('--home-assistant', action='store_true', help='use isolated cached Home Assistant 2026.12.2')
+    parser.add_argument('--display-pilot', action='store_true', help='use one restricted client and isolated LAN DNS')
     args = parser.parse_args()
     docker, base = local_fixture()
     ha_image = None
@@ -208,16 +230,28 @@ if __name__ == '__main__':
         root = Path(work).resolve()
         os.umask(0o022)
         inventory = root / 'inventory.yml'
-        inventory.write_text((HERE / 'inventory.yml').read_text().replace('172.29.71.', '172.29.73.'))
+        source = (HERE / 'inventory.yml').read_text().replace('172.29.71.', '172.29.73.')
+        if args.display_pilot:
+            data = yaml.safe_load(source)
+            lan = data['lan']
+            lan.update(mode='display-pilot', services=lan['services'][:1], forwarders=[],
+                       clients={'restricted': ['172.29.73.33/32'], 'household': [], 'admin': []})
+            source = yaml.safe_dump(data)
+        inventory.write_text(source)
         subprocess.run([sys.executable, HERE.parents[1] / 'roles/services/lan/render.py', inventory,
                         root / 'config'], check=True)
         (root / 'Caddyfile').write_bytes((root / 'config/Caddyfile').read_bytes())
-        issue(root)
+        if args.display_pilot:
+            issue(root, HOST)
+        else:
+            issue(root)
         image = build(f'0.{secrets.randbelow(999999)}.1', args.binary.resolve(strict=True))
         try:
-            run(root, docker, base, image, ha_image)
+            run(root, docker, base, image, ha_image, args.display_pilot)
         finally:
             subprocess.run([*docker, 'image', 'rm', '--no-prune', image], check=True, stdout=subprocess.DEVNULL)
+        if args.display_pilot:
+            print('PASS: display-pilot Unbound resolution, exact TLS leaf, second source denied DNS and HTTPS')
         if ha_image:
             print('PASS: isolated HA → loopback relay → networkless gateway → Caddy → paired HTTPS/WSS client; '
                   'delta, upstream loss, rename, recovery and viewer revocation')

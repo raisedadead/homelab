@@ -1,0 +1,106 @@
+---
+- name: Require one explicit SSH target and reviewed private inputs
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - ansible_play_hosts_all | length == 1
+      - ansible_limit | default('') == inventory_hostname
+      - ansible_connection == 'ssh'
+      - ansible_host_key_checking and ansible_ssh_host_key_checking and ansible_ssh_pipelining
+      - display_host_operation in ['provision', 'rotate']
+      - gateway_revision is string and gateway_revision is match('^[a-f0-9]{64}\Z')
+      - gateway_timesync_uid is integer and 0 < gateway_timesync_uid < 4294967295 and gateway_timesync_uid != 10001
+      - display_host_package is string and display_host_package.startswith('/')
+      - display_host_token is string and display_host_token.startswith('/')
+      - display_host_approve is not defined or display_host_approve is match('^[a-f0-9]{64}\Z')
+    quiet: true
+  no_log: true
+
+- name: Verify the lights-only live package and protected credential locally
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", -IB, "{{ role_path }}/inputs.py", "{{ display_host_app }}"]
+    stdin: "{{ {'package': display_host_package, 'token': display_host_token, 'revision': gateway_revision} | to_json }}"
+    expand_argument_vars: false
+  delegate_to: localhost
+  vars:
+    ansible_connection: local
+  become: false
+  changed_when: false
+  register: display_host_inputs
+  no_log: true
+
+- name: Bind the host plan to the reviewed helpers and exact private inputs
+  ansible.builtin.set_fact:
+    display_host_helper: "{{ lookup('ansible.builtin.file', role_path ~ '/files/host.py', rstrip=false) }}"
+    display_host_spec:
+      target: ["{{ inventory_hostname }}", "{{ ansible_host | default(inventory_hostname) }}", "{{ ansible_port | default(22) }}"]
+      operation: "{{ display_host_operation }}"
+      uid: "{{ gateway_timesync_uid }}"
+      revision: "{{ gateway_revision }}"
+      hashes: "{{ display_host_inputs.stdout | from_json }}"
+      validator: "{{ lookup('ansible.builtin.file', role_path ~ '/inputs.py') | hash('sha256') }}"
+      service: "{{ lookup('ansible.builtin.file', display_host_app ~ '/gateway/display-ha.service', rstrip=false) }}"
+      socket: "{{ lookup('ansible.builtin.file', display_host_app ~ '/gateway/display-ha.socket', rstrip=false) }}"
+  no_log: true
+
+- name: Inspect dependencies and apply only the approved host setup
+  vars:
+    display_host_command: "{{ ['/usr/bin/python3', '-IB', '-c', display_host_helper] }}"
+    display_host_request: "{{ display_host_spec | combine({'helper': display_host_helper | hash('sha256')}) }}"
+  block:
+    - name: Inspect boot prerequisites and existing resources without staging private files
+      ansible.builtin.command:
+        argv: "{{ display_host_command }}"
+        expand_argument_vars: false
+        stdin: "{{ display_host_request | to_json }}"
+      changed_when: false
+      register: display_host_plan
+      no_log: true
+
+    - name: Show the host operation and approval fingerprint only
+      ansible.builtin.debug:
+        msg: "{{ display_host_plan.stdout | from_json }}"
+
+    - name: Apply an explicitly approved host plan
+      when: display_host_approve is defined
+      block:
+        - name: Refuse stale approval before transferring private inputs
+          ansible.builtin.assert:
+            that: display_host_approve == (display_host_plan.stdout | from_json).approval
+            quiet: true
+
+        - name: Reserve a root-only private transfer directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: display-host-
+          register: display_host_stage
+          changed_when: false
+
+        - name: Transfer only selected files without decryption, backups or diffs
+          ansible.builtin.copy:
+            src: "{{ display_host_token if item == 'token' else display_host_package ~ '/' ~ item }}"
+            dest: "{{ display_host_stage.path }}/{{ item }}"
+            mode: '0600'
+            decrypt: false
+          loop: "{{ (display_host_plan.stdout | from_json).transfer }}"
+          no_log: true
+          diff: false
+          changed_when: false
+
+        - name: Recheck and install the approved selection under the activation lock
+          ansible.builtin.command:
+            argv: "{{ display_host_command }}"
+            expand_argument_vars: false
+            stdin: >-
+              {{ display_host_request | combine({'approve': display_host_approve, 'stage': display_host_stage.path}) | to_json }}
+          register: display_host_result
+          changed_when: display_host_result.rc == 0 and (display_host_result.stdout | from_json).changed
+          no_log: true
+  always:
+    - name: Remove only this private transfer directory
+      ansible.builtin.file:
+        path: "{{ display_host_stage.path }}"
+        state: absent
+      when: display_host_stage.path is defined
+      changed_when: false
+      no_log: true

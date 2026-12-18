@@ -1,0 +1,104 @@
+---
+- name: Require an exact host and a private certificate source
+  ansible.builtin.assert:
+    that:
+      - not ansible_check_mode
+      - ansible_play_hosts_all | length == 1
+      - ansible_limit | default('') == inventory_hostname
+      - ansible_connection == 'ssh'
+      - ansible_host_key_checking and ansible_ssh_host_key_checking and ansible_ssh_pipelining
+      - display_certs is mapping
+      - display_certs.keys() | sort in [['zone'], ['lego', 'zone']]
+      - display_certs.zone is string and display_certs.zone | length <= 189
+      - display_certs.zone is match('^lan(?:[.][a-z](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}\Z')
+      - >-
+        display_certs.lego is not defined or
+        (display_certs.lego is mapping and display_certs.lego.keys() | sort == ['email', 'lego_sha256'] and
+        display_certs.lego.email is string and display_certs.lego.email is match('^[a-z0-9._+-]+@[a-z0-9.-]+\Z') and
+        display_certs.lego.lego_sha256 is string and display_certs.lego.lego_sha256 is match('^[a-f0-9]{64}\Z'))
+    quiet: true
+  no_log: true
+
+- name: Bind certificate approval to the host, settings, installer and units
+  ansible.builtin.set_fact:
+    display_certs_digest: >-
+      {{ [inventory_hostname, ansible_host | default(inventory_hostname), ansible_port | default(22), display_certs,
+          lookup('ansible.builtin.file', role_path ~ '/files/certificates.py', rstrip=false),
+          lookup('ansible.builtin.file', role_path ~ '/files/display-certs.service', rstrip=false),
+          lookup('ansible.builtin.file', role_path ~ '/files/display-certs.timer', rstrip=false),
+          lookup('ansible.builtin.file', role_path ~ '/tasks/main.yml', rstrip=false)]
+         | to_json(sort_keys=true) | hash('sha256') }}
+  no_log: true
+
+- name: Review the certificate operation without disclosing names or account details
+  ansible.builtin.debug:
+    msg:
+      approval: "{{ display_certs_digest }}"
+      issuer: "{{ 'lego DNS-01 via deSEC' if display_certs.lego is defined else 'externally renewed files' }}"
+      effect: Install both certificates, reload running edge and schedule twice-daily renewal checks
+
+- name: Apply only the reviewed certificate operation
+  when: display_certs_approve is defined
+  block:
+    - name: Require the reviewed plan digest
+      ansible.builtin.assert:
+        that: display_certs_approve == display_certs_digest
+        quiet: true
+
+    - name: Require pre-provisioned private storage and host ownership
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+      loop:
+        - /var/lib/display
+        - /var/lib/display-issuer
+      register: display_certs_storage
+      failed_when: >-
+        not display_certs_storage.stat.isdir | default(false) or display_certs_storage.stat.uid != 0 or
+        display_certs_storage.stat.wgrp or display_certs_storage.stat.woth or
+        (item == '/var/lib/display-issuer' and display_certs_storage.stat.mode != '0700')
+
+    - name: Separate issuer settings from the proxy's read-only certificate mount
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/display-issuer, group: root, mode: '0700'}
+        - {path: /var/lib/display/certs, group: '10001', mode: '0750'}
+
+    - name: Install the certificate helper and systemd units
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - {src: certificates.py, dest: /usr/local/lib/display-certs.py}
+        - {src: display-certs.service, dest: /etc/systemd/system/display-certs.service}
+        - {src: display-certs.timer, dest: /etc/systemd/system/display-certs.timer}
+
+    - name: Write only the approved issuer settings, never API credentials
+      ansible.builtin.copy:
+        content: "{{ display_certs | to_json }}"
+        dest: /etc/display-issuer/settings.json
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      diff: false
+
+    - name: Bootstrap both chains before first edge startup
+      ansible.builtin.systemd_service:
+        name: display-certs.service
+        daemon_reload: true
+        state: started
+
+    - name: Schedule persistent renewal checks after successful bootstrap
+      ansible.builtin.systemd_service:
+        name: display-certs.timer
+        enabled: true
+        state: started

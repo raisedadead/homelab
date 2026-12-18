@@ -283,11 +283,7 @@ def _source(source):
     return rooms, devices, _layers(source, rooms)
 
 
-def build_package(source: dict, plan: bytes, preferences: dict, directory: Path) -> dict:
-    """Publish one fresh sibling atomically. Never write back to release inputs."""
-    _private(directory.parent)
-    if directory.exists() or directory.is_symlink():
-        raise FileExistsError('Choose a new package directory')
+def _project(source, plan, preferences):
     rooms, devices, layers = _source(source)
     mode = source['mode']
     _require(source['plan_sha256'] == _digest(plan), 'Unapproved artwork revision')
@@ -303,6 +299,16 @@ def build_package(source: dict, plan: bytes, preferences: dict, directory: Path)
     roster['plan'] = {'pins': pins, **layers}
     report = {'ambiguous': ambiguous, 'unplaced': missing,
               'unverified': sorted(devices) if mode == 'preview' else []}
+    return roster, report, bindings, ordered
+
+
+def build_package(source: dict, plan: bytes, preferences: dict, directory: Path) -> dict:
+    """Publish one fresh sibling atomically. Never write back to release inputs."""
+    _private(directory.parent)
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError('Choose a new package directory')
+    roster, report, bindings, ordered = _project(source, plan, preferences)
+    mode = source['mode']
     files = {'roster.json': _encode(roster), 'plan.svg': plan, 'report.json': _encode(report)}
     if mode == 'live':
         files['bindings.json'] = _encode(bindings)

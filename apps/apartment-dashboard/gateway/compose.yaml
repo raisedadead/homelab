@@ -14,6 +14,7 @@ services:
     network_mode: none
     environment:
       TIMESYNC_UID: ${TIMESYNC_UID:?verified host systemd-timesyncd marker UID}
+      DISPLAY_HA_ORIGIN: "${DISPLAY_HA_ORIGIN:-}"
     command:
       - serve
       - ${DISPLAY_ORIGIN:?exact HTTPS origin}

@@ -300,7 +300,8 @@ impl Access {
         .context("pairing unavailable")
     }
 
-    pub fn redeem(&self, code: &str) -> Result<Option<String>> {
+    // Return the same absolute lifetime (in seconds) used for the session deadline.
+    pub fn redeem(&self, code: &str) -> Result<Option<(String, u128)>> {
         if code.len() != 22 || !code.bytes().all(url_safe) {
             return Ok(None);
         }
@@ -325,7 +326,7 @@ impl Access {
                     .is_none(),
                 "duplicate session"
             );
-            Ok((Some(secret), true))
+            Ok((Some((secret, lifetime / SECOND)), true))
         })
     }
 
@@ -454,7 +455,9 @@ mod tests {
         });
         let (a, b) = (a?, b?);
         assert_ne!(a.is_some(), b.is_some());
-        assert_eq!(first.identify(&a.or(b).unwrap())?.as_deref(), Some("wall"));
+        let (secret, lifetime) = a.or(b).unwrap();
+        assert_eq!(lifetime, 60);
+        assert_eq!(first.identify(&secret)?.as_deref(), Some("wall"));
         Ok(())
     }
 
@@ -466,8 +469,8 @@ mod tests {
         let stale = access.issue("wall", 60)?;
         let current = access.issue("wall", 60)?;
         assert!(access.redeem(&stale)?.is_none());
-        let session = access.redeem(&current)?.unwrap();
-        let second = access.redeem(&access.issue("desk", 60)?)?.unwrap();
+        let (session, _) = access.redeem(&current)?.unwrap();
+        let (second, _) = access.redeem(&access.issue("desk", 60)?)?.unwrap();
         let renewal = access.issue("wall", 60)?;
         for name in ["", "-wall", "two words", "../other", &"x".repeat(65)] {
             assert!(access.issue(name, 60).is_err());
@@ -476,7 +479,7 @@ mod tests {
             assert!(access.issue("wall", lifetime).is_err());
         }
         assert_eq!(access.identify(&session)?.as_deref(), Some("wall"));
-        let replacement = access.redeem(&renewal)?.unwrap();
+        let (replacement, _) = access.redeem(&renewal)?.unwrap();
         assert!(access.identify(&session)?.is_none());
         let pending = access.issue("wall", 60)?;
         assert!(access.status(Some("wall"))?.contains("pending=1 active=1"));
@@ -516,7 +519,7 @@ mod tests {
         operator.time = Some(START);
         let grant = operator.issue("wall", 300)?;
         assert!(operator.redeem(&grant)?.is_none());
-        let session = old.redeem(&grant)?.unwrap();
+        let (session, _) = old.redeem(&grant)?.unwrap();
         let pending = operator.issue("desk", 300)?;
         operator.issue("retired", 300)?;
         operator.revoke("retired")?;
@@ -530,7 +533,7 @@ mod tests {
             let code = operator.issue("wall", 300)?;
             assert!(old.issue("wall", 300).is_err());
             assert!(old.redeem(&code)?.is_none());
-            let fresh = current.redeem(&code)?.unwrap();
+            let (fresh, _) = current.redeem(&code)?.unwrap();
             assert!(old.identify(&fresh)?.is_none());
             assert_eq!(current.identify(&fresh)?.as_deref(), Some("wall"));
             assert!(operator.status(Some("retired"))?.contains("revocations=1 "));
@@ -547,7 +550,8 @@ mod tests {
         let brief = access.issue("brief", 30)?;
         let redeemed = START + CODE_LIFETIME - SECOND;
         access.time = Some(redeemed);
-        let secret = access.redeem(&brief)?.unwrap();
+        let (secret, lifetime) = access.redeem(&brief)?.unwrap();
+        assert_eq!(lifetime, 30);
         access.time = Some(START + CODE_LIFETIME);
         assert!(access.redeem(&expired)?.is_none());
         access.time = Some(redeemed + 30 * SECOND - 1);
@@ -555,10 +559,11 @@ mod tests {
         let start = redeemed + 30 * SECOND;
         let mut access = gateway(&path, start)?;
         assert!(access.identify(&secret)?.is_none());
-        let idle = access
+        let (idle, lifetime) = access
             .redeem(&access.issue("idle", MAX_LIFETIME)?)?
             .unwrap();
-        let busy = access
+        assert_eq!(lifetime, u128::from(MAX_LIFETIME));
+        let (busy, _) = access
             .redeem(&access.issue("busy", MAX_LIFETIME)?)?
             .unwrap();
         access.time = Some(start + IDLE_LIMIT - 1);
@@ -576,7 +581,7 @@ mod tests {
         let mut access = gateway(&path, 0)?;
         assert!(access.issue("wall", 300).is_err());
         access.time = Some(START);
-        let secret = access.redeem(&access.issue("wall", 300)?)?.unwrap();
+        let (secret, _) = access.redeem(&access.issue("wall", 300)?)?.unwrap();
         let pending = access.issue("desk", 300)?;
         access.time = Some(START + CHECKPOINT);
         assert_eq!(access.identify(&secret)?.as_deref(), Some("wall"));
@@ -589,7 +594,7 @@ mod tests {
             blocked.status(None)?,
             "clock=blocked bound=1 pending=0 active=0 revocations=1 last_revoked_unix=-"
         );
-        let secret = access.redeem(&access.issue("wall", 300)?)?.unwrap();
+        let (secret, _) = access.redeem(&access.issue("wall", 300)?)?.unwrap();
         access.time = Some(START + CHECKPOINT + 10 * SECOND);
         assert_eq!(access.identify(&secret)?.as_deref(), Some("wall"));
         access.time = Some(START + CHECKPOINT + 9 * SECOND);

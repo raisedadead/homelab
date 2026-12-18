@@ -184,7 +184,8 @@ function deviceCard(widgets) {
   const close = element('button', 'close-card');
   close.innerHTML = icon('close');
   close.setAttribute('aria-label', 'Close');
-  close.autofocus = true;
+  // Cross-origin frames cannot autofocus. The view handles in-frame interaction.
+  close.autofocus = self === top;
   close.onclick = () => node.close();
   const location = element('p', 'location');
   const title = element('h2', '');

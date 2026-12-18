@@ -96,7 +96,8 @@ def main(binary):
         base = {'revision': revision, 'timesync_uid': 0, 'origin': 'https://demo.example.test',
                 'compose_sha256': sha256(path.read_bytes()).hexdigest()}
         a = base | {'image': first}
-        b = base | {'image': second}
+        b = base | {'image': second, 'ha_origin': 'https://ha.example.test'}
+        docker.env['DISPLAY_HA_ORIGIN'] = 'https://ambient.example.test'
 
         def change(action, selected, current):
             request = selected | {'action': action, 'expected_current': current}
@@ -106,7 +107,10 @@ def main(binary):
             retained = root / 'releases' / state['current'] / 'compose.yaml'
             item = docker.container({str(retained)})
             assert item and item.image == docker.images[expected] and item.healthy
-            assert restart_policy(item.cid) == 'unless-stopped'
+            info, = json.loads(docker.run('container', 'inspect', item.cid))
+            assert info['HostConfig']['RestartPolicy']['Name'] == 'unless-stopped'
+            parent = b['ha_origin'] if expected == second else ''
+            assert f'DISPLAY_HA_ORIGIN={parent}' in info['Config']['Env']
             return item.cid
 
         def restart_policy(cid):
@@ -153,7 +157,20 @@ def main(binary):
         running(recovered, first)
         # SIGTERM leaves the stopped peer's socket in its disposable volume.
         docker.run('run', '--rm', *peer_args, fixture, 'rm', '-f', '/run/display-ha/ha.sock')
+        withdrawal = activate.transact(a | {'action': 'plan-withdraw', 'expected_current': 'none'},
+                                       root=root, docker=docker)
+        assert withdrawal['container'] == running(recovered, first)
+        stopped = activate.transact(
+            a | {'action': 'withdraw', 'expected_current': withdrawal['current'],
+                 'expected_container': withdrawal['container']}, root=root, docker=docker,
+        )
+        assert stopped == {'current': 'none', 'previous': 'none', 'changed': True}
+        assert docker.container(set()) is None
+        assert activate.retained(root / 'releases', initial['current']) == a
+        docker.check_paths(a)
+        docker.run('image', 'inspect', docker.images[first])
         docker.run('container', 'start', peer)
+        initial = change('deploy', a, 'none')
         assert not change('plan', b, initial['current']).get('pending')
         upgraded = change('deploy', b, initial['current'])
         running(upgraded, second)
@@ -163,7 +180,7 @@ def main(binary):
         docker.run('container', 'stop', '--timeout', '2', running(restored, first))
         assert change('deploy', a, restored['current'])['changed']
         running(restored, first)
-    print('PASS: Compose promotion, failed health, SIGKILL, offline first-upgrade recovery, rollback and stopped service')
+    print('PASS: Compose promotion, failed health, SIGKILL, offline recovery and withdrawal, redeploy and rollback')
 
 
 if __name__ == '__main__':

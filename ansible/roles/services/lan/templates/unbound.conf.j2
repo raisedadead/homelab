@@ -39,14 +39,18 @@ view:
     name: "lan"
     view-first: yes
     local-zone: "{{ lan.zone }}." static
+{% if lan.mode != 'display-pilot' %}
     local-data: "{{ lan.zone }}. 60 IN SOA {{ lan.host }}.{{ lan.zone }}. hostmaster.{{ lan.zone }}. 1 3600 600 86400 60"
     local-data: "{{ lan.zone }}. 60 IN NS {{ lan.host }}.{{ lan.zone }}."
     local-data: "{{ lan.host }}.{{ lan.zone }}. 60 IN A {{ lan.address }}"
+{% endif %}
 {% for service in lan.services %}
     local-data: "{{ service.label }}.{{ lan.zone }}. 60 IN A {{ lan.address }}"
 {% endfor %}
+{% if lan.mode != 'display-pilot' %}
     local-zone: "{{ lan.legacy }}." static
     local-data: "{{ lan.legacy }}. 60 IN A {{ lan.address }}"
+{% endif %}
 
 {% if lan.mode == 'household' %}
 forward-zone:

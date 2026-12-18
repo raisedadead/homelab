@@ -141,6 +141,8 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
   function show(position) {
     const saved = visits[position];
     const leavingCard = current?.view === 'device';
+    // Don't take focus from the parent on initial load, reconnect or idle reset.
+    const canFocus = self === top || document.hasFocus() || navigator.userActivation?.isActive;
     index = position;
     current = saved.target;
     const { view, name } = current;
@@ -170,14 +172,17 @@ export function createView(root, roster, planUrl = '/plan.svg', widgets) {
       card.showModal();
       card.scrollTop = 0;
 
-      if (card.contains(saved.focus)) saved.focus.focus();
+      if (canFocus) {
+        if (card.contains(saved.focus)) saved.focus.focus();
+        else if (self !== top) cardClose.focus({ preventScroll: true });
+      }
       document.title = `Device · ${originalTitle}`;
       label(announcement, `${current.group.name} · ${name}`);
     } else {
       showPage(saved);
       document.title = view === 'overview' ? originalTitle : `${view === 'plan' ? 'Home' : 'Devices'} · ${originalTitle}`;
       const focus = root.contains(saved.focus) && !saved.focus.hidden ? saved.focus : page;
-      focus.focus({ preventScroll: focus === page || saved.top != null });
+      if (canFocus) focus.focus({ preventScroll: focus === page || saved.top != null });
       label(announcement, name);
     }
     activity();

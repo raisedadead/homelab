@@ -19,7 +19,7 @@ HEX = r'[0-9a-f]{64}'
 OWNER = r'[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}'
 LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 FIELDS = {'image', 'origin', 'revision', 'timesync_uid', 'compose_sha256'}
-PLAN_ACTIONS = ('plan', 'plan-recover')
+PLAN_ACTIONS = ('plan', 'plan-recover', 'plan-withdraw', 'plan-recreate')
 
 
 class ActivationError(Exception):
@@ -48,14 +48,22 @@ def matches(pattern, value):
     return isinstance(value, str) and re.fullmatch(pattern, value)
 
 
+def _origin_parent(origin):
+    require(matches(rf'https://(?:{LABEL}\.)+(?=[a-z]){LABEL}', origin) and len(origin) <= len('https://') + 253)
+    return origin.partition('.')[2]
+
+
 def fingerprint(release):
-    require(isinstance(release, dict) and release.keys() == FIELDS)
+    # Omit the optional field entirely for retained standalone releases.
+    require(isinstance(release, dict) and release.keys() in (FIELDS, FIELDS | {'ha_origin'}))
     require(matches(rf'ghcr\.io/{OWNER}/apartment-gateway@sha256:{HEX}', release['image']))
     require(matches(HEX, release['revision']) and matches(HEX, release['compose_sha256']))
     uid = release['timesync_uid']
     require(type(uid) is int and 0 <= uid < 2**32 - 1 and uid != 10001)
-    origin = release['origin']
-    require(matches(rf'https://(?:{LABEL}\.)+(?=[a-z]){LABEL}', origin) and len(origin) <= len('https://') + 253)
+    parent = _origin_parent(release['origin'])
+    if 'ha_origin' in release:
+        require('.' in parent and release['ha_origin'] != release['origin']
+                and _origin_parent(release['ha_origin']) == parent, 'Expected a distinct HTTPS sibling')
     return sha256(encode(release)).hexdigest()
 
 
@@ -128,8 +136,11 @@ def load(store):
     pending = None
     if 'pending' in data:
         pending = data.pop('pending')
-        require(isinstance(pending, dict) and pending.keys() == {'candidate', 'image_id'}
+        fields = {'candidate', 'image_id'}
+        require(isinstance(pending, dict) and pending.keys() in (fields, fields | {'withdraw'})
                 and matches(HEX, pending['candidate']) and matches(f'sha256:{HEX}', pending['image_id']), invalid)
+        if 'withdraw' in pending:
+            require(data.get('current') == NONE and matches(HEX, pending['withdraw']), invalid)
     require(data.keys() == {'current', 'previous'}, invalid)
     current, previous = data['current'], data['previous']
     if current == NONE:
@@ -173,6 +184,8 @@ class Container(NamedTuple):
     config: str
     image: str
     healthy: bool
+    restart: str
+    config_hash: str
 
 
 class Docker:
@@ -203,7 +216,7 @@ class Docker:
             directory(path, owners={10001}, mode=0o700)
         token = (ROOT / 'token').lstat()
         require(stat.S_ISREG(token.st_mode) and token.st_nlink == 1 and token.st_uid == 10001
-                and stat.S_IMODE(token.st_mode) == 0o400, 'Unsafe gateway token mount')
+                and stat.S_IMODE(token.st_mode) == 0o400 and 1 <= token.st_size <= 4097, 'Unsafe gateway token mount')
         # Only root may replace the relay. The viewer needs search permission
         # in its applicable class; group membership overrides the other bits.
         relay = Path('/run/display-ha')
@@ -215,13 +228,16 @@ class Docker:
                 and stat.S_IMODE(sock.st_mode) == 0o600, 'Unsafe HA relay socket')
         directory(Path('/run/systemd'), owners={0})
         clock = Path('/run/systemd/timesync')
-        directory(clock, owners={0, release['timesync_uid']})
+        authority = directory(clock, owners={0, release['timesync_uid']})
+        search = stat.S_IXGRP if authority.st_gid == 10001 else stat.S_IXOTH
+        require(authority.st_mode & search, 'Gateway cannot search the clock directory')
         marker = (clock / 'synchronized').lstat()
         require(stat.S_ISREG(marker.st_mode) and marker.st_uid == release['timesync_uid']
                 and not marker.st_mode & 0o022, 'Unexpected time authority')
 
     def compose(self, path, release, image_id, *args):
         env = {'DISPLAY_IMAGE_SHA256': image_id.removeprefix('sha256:'), 'DISPLAY_ORIGIN': release['origin'],
+               'DISPLAY_HA_ORIGIN': release.get('ha_origin', ''),
                'DISPLAY_REVISION': release['revision'], 'TIMESYNC_UID': str(release['timesync_uid'])}
         return self.run('compose', '--env-file', os.devnull, '-p', self.project, '-f', str(path), *args, extra=env)
 
@@ -232,6 +248,7 @@ class Docker:
         require(config['name'] == self.project and config['services'].keys() == {'display'}, 'Unexpected project')
         service = config['services']['display']
         require(service['image'] == image_id and service['network_mode'] == 'none' and service['pull_policy'] == 'never'
+                and service.get('environment', {}).get('DISPLAY_HA_ORIGIN', '') == release.get('ha_origin', '')
                 and service.get('restart', 'no') == 'no' and 'restart_policy' not in service.get('deploy', {})
                 and not any(key in service for key in ('build', 'container_name', 'ports')),
                 'Expected the isolated gateway service')
@@ -254,11 +271,25 @@ class Docker:
         path = labels.get(label + '.config_files')
         if not (isinstance(path, str) and path in allowed and item['Id'] == cid and item['Name'] == name
                 and labels.get(label) == self.project and labels.get('com.docker.compose.service') == 'display'
+                and labels.get('com.docker.compose.oneoff') == 'False'
+                and labels.get('com.docker.compose.container-number') == '1'
                 and item['HostConfig']['NetworkMode'] == 'none'):
             raise ActivationError('Unrelated container in gateway project')
         state = item['State']
         healthy = state['Running'] and not state['Paused'] and state.get('Health', {}).get('Status') == 'healthy'
-        return Container(cid, path, item['Image'], healthy)
+        return Container(cid, path, item['Image'], healthy, item['HostConfig']['RestartPolicy']['Name'],
+                         labels.get('com.docker.compose.config-hash', ''))
+
+    def retained_target(self, path, release):
+        # Resolve the retained service without requiring the feed, relay, clock or private mounts.
+        image_id = self.image_id(release['image'])
+        item = self.container({str(path)})
+        if not item or item.image != image_id or item.restart not in ('unless-stopped', 'no'):
+            raise ActivationError('Expected the promoted gateway container and exact cached image')
+        config = self.compose(path, release, image_id, 'config', '--hash=display')
+        require(matches(HEX, item.config_hash) and config.decode().split() == ['display', item.config_hash],
+                'Gateway container does not match the retained Compose service')
+        return item
 
     def _enable_restart(self, cid):
         self.run('container', 'update', '--restart=unless-stopped', cid)
@@ -271,18 +302,20 @@ class Docker:
             raise ActivationError('Gateway failed image or health verification')
         if verify_feed:
             # Health's 401 proves isolation, not functional HA access. Only a
-            # new promotion needs the live feed; restoration must work offline.
+            # promotion or token remount needs the feed; restoration must work offline.
             self.run('exec', item.cid, '/gateway', 'ready', release['origin'])
             require(self.container({str(path)}) == item, 'Gateway changed during readiness verification')
         self._enable_restart(item.cid)
 
-    def restore(self, path, image_id, prior, current, old_id):
+    def restore(self, path, pending, prior, current, old_id):
         allowed = {str(path)}
         if current:
             allowed.add(str(prior))
         item = self.container(allowed)
         if item and item.config == str(path):
-            require(item.image == image_id, 'Unexpected gateway image')
+            require(item.image == pending['image_id'], 'Unexpected gateway image')
+            if 'withdraw' in pending:
+                require(item.cid == pending['withdraw'] and item.restart == 'no', 'Gateway changed during withdrawal')
             if path != prior:
                 # Stop the exact trial even if the old package is unavailable.
                 self.run('container', 'rm', '--force', item.cid)
@@ -304,7 +337,7 @@ def _recover(store, state, current, pending, docker, old_id=None):
     path = store / pending['candidate'] / 'compose.yaml'
     prior = store / state['current'] / 'compose.yaml'
     try:
-        old_id = docker.restore(path, pending['image_id'], prior, current, old_id)
+        old_id = docker.restore(path, pending, prior, current, old_id)
         if current:
             with TemporaryDirectory(dir=store) as stage:
                 pointer = Path(stage) / 'state.json'
@@ -317,18 +350,46 @@ def _recover(store, state, current, pending, docker, old_id=None):
         raise ActivationError('Gateway recovery failed; inspect the service before retrying') from None
 
 
+def _withdraw(store, key, item, docker):
+    # Disarm before relinquishing the committed pointer. Until the rename, a
+    # fresh withdraw plan can retry. Afterwards only initial-trial cleanup is due.
+    stopped = {'current': NONE, 'previous': NONE}
+    pending = {'candidate': key, 'image_id': item.image, 'withdraw': item.cid}
+    with TemporaryDirectory(dir=store) as stage:
+        marker = Path(stage) / 'pending.json'
+        write(marker, encode(dict(stopped, pending=pending)))
+        docker.run('container', 'update', '--restart=no', item.cid)
+        disarmed = docker.container({item.config})
+        require(disarmed and disarmed.cid == item.cid and disarmed.restart == 'no',
+                'Failed to disable gateway restart')
+        _publish(store, marker)
+    _recover(store, stopped, None, pending, docker)
+    return dict(stopped, changed=True)
+
+
+def _mount_identity(root):
+    # Bind approval to the installed file, never read or fingerprint a credential.
+    token = (root / 'token').lstat()
+    return sha256(encode([token.st_dev, token.st_ino, token.st_ctime_ns])).hexdigest()
+
+
 def transact(request, compose_path=None, *, root, docker):
     require(isinstance(request, dict))
-    fields = FIELDS | {'action', 'expected_current'}
+    selection = FIELDS | {'ha_origin'} if 'ha_origin' in request else FIELDS
+    fields = selection | {'action', 'expected_current'}
     if request.get('action') == 'recover':
         fields.add('expected_pending')
+    if request.get('action') in ('withdraw', 'recreate'):
+        fields.add('expected_container')
+    if request.get('action') == 'recreate':
+        fields.add('expected_mount')
     require(request.keys() == fields)
     action, expected = request['action'], request['expected_current']
     plan = action in PLAN_ACTIONS
-    require(plan or action in ('deploy', 'rollback', 'recover'))
+    require(plan or action in ('deploy', 'rollback', 'recover', 'withdraw', 'recreate'))
     require(expected == NONE or matches(HEX, expected))
     require(action == 'plan' or (action == 'deploy') == (compose_path is not None), 'Unexpected Compose argument')
-    release = {key: request[key] for key in FIELDS}
+    release = {key: request[key] for key in selection}
     candidate = fingerprint(release)
     store = root / 'releases'
     with locked(root, plan):
@@ -336,7 +397,21 @@ def transact(request, compose_path=None, *, root, docker):
         if not plan:
             require(expected == state['current'], 'Current release changed; plan again')
         compose = None
-        if action in ('plan-recover', 'recover'):
+        recreate = action in ('plan-recreate', 'recreate')
+        if recreate or action in ('plan-withdraw', 'withdraw'):
+            require(candidate == state['current'] and not pending, 'Expected the exact committed gateway')
+            require(recreate or state['previous'] == NONE, 'Only the first committed gateway can be withdrawn')
+            item = docker.retained_target(store / candidate / 'compose.yaml', release)
+            if plan:
+                result = dict(state, changed=False, candidate=candidate, container=item.cid)
+                if recreate:
+                    result['mount'] = _mount_identity(root)
+                return result
+            require(item.cid == request['expected_container'], 'Gateway container changed; plan again')
+            if not recreate:
+                return _withdraw(store, candidate, item, docker)
+            require(_mount_identity(root) == request['expected_mount'], 'Gateway mount changed; plan again')
+        elif action in ('plan-recover', 'recover'):
             if not pending:
                 raise ActivationError('No pending gateway activation to recover')
             # With no committed release the only authorized target is the trial to stop.
@@ -370,9 +445,11 @@ def transact(request, compose_path=None, *, root, docker):
         if current and old_id is None:
             old_id = image_id if same else docker.prepare(prior, current)
         item = docker.container({str(prior)} if current else set())
+        if recreate:
+            require(item and item.cid == request['expected_container'], 'Gateway container changed; plan again')
         if item:
             require(item.image == old_id, 'Unexpected gateway image')
-            if same and item.healthy:
+            if same and item.healthy and not recreate:
                 return dict(state, changed=False)
 
         # Journal the exact local image alongside the still-trusted pair before
@@ -386,12 +463,14 @@ def transact(request, compose_path=None, *, root, docker):
             write(commit, encode(next_state))
             _publish(store, marker)
             try:
-                docker.start(path, release, image_id, verify_feed=not same and action == 'deploy')
+                docker.start(path, release, image_id, verify_feed=recreate or (not same and action == 'deploy'))
                 _publish(store, commit)
             except (ActivationError, *FAILURES):
                 if not commit.exists():  # The rename succeeded; never undo a committed switch.
                     raise
                 _recover(store, state, current, pending, docker, old_id)
+                if recreate:
+                    raise ActivationError('Recreation failed; release retained, check installed token and feed') from None
                 raise ActivationError('Activation failed; prior gateway restored or initial gateway stopped') from None
         return dict(next_state, changed=True)
 
@@ -405,8 +484,8 @@ def main():
             directory(parent, owners={0})
         # No ambient Docker context, registry credentials, proxies or Compose overrides.
         require(isinstance(request, dict))
-        plan = request.get('action') in PLAN_ACTIONS
-        with nullcontext() if plan else TemporaryDirectory(dir='/run') as home:
+        disk_only = request.get('action') in ('plan', 'plan-recover')
+        with nullcontext() if disk_only else TemporaryDirectory(dir='/run') as home:
             docker = None
             if home is not None:
                 env = {'PATH': '/usr/bin:/bin', 'HOME': home, 'DOCKER_CONFIG': home + '/.docker'}

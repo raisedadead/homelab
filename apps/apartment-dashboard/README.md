@@ -1,6 +1,30 @@
 # Apartment dashboard
 
+For everyday use, follow the [permanent display runbook](../../docs/runbooks/home-display.md#install-the-permanent-display). One read-only Rust viewer serves approved lights directly and in an HA Webpage. **This requires a new reviewed release.** Public `0.1.0` supports standalone access only and uses session cookies. Building locally does not publish or deploy anything.
+
 The studio and apartment previews use **synthetic** devices. Neither connects to a home or runs on the frame. The separate [Mac monitor](../../docs/runbooks/home-display.md#read-only-mac-monitor) shows live readings only when started explicitly.
+
+## Edit a private display
+
+Use the Mac editor, not the paired viewer or the simulated preview's export. From this directory use Python 3.13 in `.venv`, Bun, Node with the locked Playwright dependency and installed Brave Origin. Keep one writer. Set `inputs` to an absolute, writable **copy** of the approved inputs outside Git on encrypted storage, and `pkg` to a new sibling path. Use directories `0700`, files `0600`, no symlinks.
+
+The inputs are `source.json`, `plan.svg` and `preferences.json`. Require a version 1 `live` source with the reviewed drawing hash, unambiguous pins and verified HA registry bindings for lights only. See the [fictional source example](tests/test_gateway_revision.py) and [package validator](scripts/display_package.py). Never infer identities from names. For a new source **only if preferences are missing**, run `.venv/bin/python -B -m scripts.display_package init "$inputs/source.json" "$inputs/preferences.json"`.
+
+```sh
+umask 077
+CHROMIUM_EXECUTABLE='/Applications/Brave Origin.app/Contents/MacOS/Brave Origin' \
+  node scripts/display-author.mjs "${inputs:?}"
+```
+
+Select a room or fixture. Edit its label, icon or order. Tap to position a pin, use arrows to adjust or **Unplace** to keep the light in the list only. **Preview** before **Save**. The [offline editor](scripts/display-author.mjs) updates only `preferences.json` on the Mac, not HA or the running display. If inputs changed, close and reopen to reconcile. Reopen after saving to check the result.
+
+```sh
+.venv/bin/python -B -m scripts.display_package build \
+  "$inputs/source.json" "$inputs/plan.svg" "$inputs/preferences.json" "${pkg:?}" &&
+  .venv/bin/python -B -m scripts.display_package status "$pkg"
+```
+
+Require `live`, expected counts, zero ambiguous and unverified entries, and only intentional unplaced lights. Back up the editable inputs and immutable package separately. Use the returned `revision` for [host provisioning and gateway selection](../../docs/runbooks/home-display.md#select-and-apply-each-stage). A layout-only update uses the approved image with the new private revision; never edit a published directory. Pair each browser again after switching.
 
 ## Try the lighting controls offline
 
@@ -38,6 +62,7 @@ Run these separately with local Docker, the cached image above and the project d
 | Command | What it checks |
 |---|---|
 | `node tests/editor.mjs` | Build a fictional interactive file and exercise layout editing with `CHROMIUM_EXECUTABLE` set. No Home Assistant required. |
+| `node tests/author.mjs` | Exercise the Mac editor against fictional private inputs with `CHROMIUM_EXECUTABLE` set. |
 | `node tests/gateway.mjs` | Temporary TLS, pairing, read-only updates, revocation and a generic sandboxed iframe on a second loopback origin. Requires OpenSSL. Does not open the Home Assistant sidebar. |
 | `node tests/sidebar.mjs` | Open an authenticated Home Assistant Webpage from the sidebar in a networkless Python TLS lab. Exercise pairing, navigation, stale readings, recovery and revocation at laptop and phone sizes. Requires OpenSSL and `CHROMIUM_EXECUTABLE`. Fictional lights only, not a live installation. |
 | `.venv/bin/python -B tests/persistence` | Native dashboard save, reviewed CLI edit, restart, local role tasks and encrypted restore. Uses the Ansible virtualenv, jq, age and fictional Homebridge files. No bridge starts. |
@@ -67,25 +92,32 @@ From the repository root, `make -C ansible lan-lab` checks fictional names, DNS 
 
 Build the gateway locally with Rust 1.100.1, the `aarch64-unknown-linux-musl` target installed, `cargo-auditable` 0.7.8 and the locked crates cached. The LAN tests also use a cached Python Alpine image and `.scratchpad/lan-cache/websockets-15.0.1-py3-none-any.whl` for test fixtures only. Neither ships in the gateway. From the repository root, run these in order:
 
+The browser check requires installed Brave Origin and locked Playwright. Keep debug and protocol logging off. The revision check needs `age` on `PATH`.
+
 ```sh
-(cd apps/apartment-dashboard/gateway && cargo auditable build --locked --release --target aarch64-unknown-linux-musl)
+(cd apps/apartment-dashboard/gateway && cargo auditable build --frozen --release --target aarch64-unknown-linux-musl)
 BINARY="$PWD/apps/apartment-dashboard/gateway/target/aarch64-unknown-linux-musl/release/apartment-gateway"
 ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$BINARY"
 ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$BINARY" --home-assistant
+ansible/.venv/bin/python -B ansible/tests/lan/viewer.py "$BINARY" --display-pilot --home-assistant
+export CHROMIUM_EXECUTABLE='/Applications/Brave Origin.app/Contents/MacOS/Brave Origin'
+COMPOSE_PROGRESS=quiet node apps/apartment-dashboard/tests/rust_browser.mjs "$BINARY"
+COMPOSE_PROGRESS=quiet node apps/apartment-dashboard/tests/rust_browser.mjs "$BINARY" --sidebar
+(cd apps/apartment-dashboard && .venv/bin/python -B -m tests.test_gateway_revision "$BINARY")
 (cd apps/apartment-dashboard && .venv/bin/python -B -m tests.gateway_container "$BINARY")
 ```
 
-Both `viewer.py` commands pair an HTTPS/WSS client through Caddy to the [network-isolated gateway](gateway/compose.yaml). The default uses a fictional HA socket. `--home-assistant` runs the cached `homeassistant/home-assistant:2026.12.2` image with invented lights and a temporary Unix relay to HA on loopback. It checks that only the allowed light appears, that an unavailable light differs from a lost feed, and that readings resume after HA token replacement and a rename without pairing again.
+`viewer.py` pairs an HTTPS/WSS client through Caddy to the [network-isolated gateway](gateway/compose.yaml). The default uses a fictional HA socket. `--home-assistant` runs the cached `homeassistant/home-assistant:2026.12.2` image with invented lights and a temporary Unix relay to HA on loopback. It checks allowed lights, unavailable versus disconnected readings and recovery after token replacement and a rename without pairing again. `--display-pilot` adds isolated DNS, a certificate for one name and denial from a second client.
 
-The last command checks image updates and rollback with a disposable viewer database. None of these tests contacts your home, runs a browser or starts the [host relay](gateway/display-ha.socket). Caddy holds the TLS key, not the HA token.
+`rust_browser.mjs` exercises the Rust viewer standalone; `--sidebar` uses a **synthetic** sandboxed HTTPS parent and a disallowed sibling, not the HA sidebar UI. The Python sidebar test uses a different server. `test_gateway_revision` checks private package revisions; `gateway_container` checks updates and rollback with a disposable viewer database. None proves a live installation or starts the [host relay](gateway/display-ha.socket).
 
 The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMESYNC_UID` to its verified numeric owner on the target host, not a value copied from the lab. Missing or untrusted markers block startup.
 
 ### Release the LAN gateway
 
-Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter a new **version** such as `0.1.0` and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds once, smoke-tests and scans the image, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
+Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter an unused **version** and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds once, smoke-tests and scans the image, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
 
-The first push creates a private package. Review all contents before the one-time, irreversible switch to public. Verify anonymous access by digest. Only a separately approved deploy checks GitHub provenance on the Mac and stages the image on the Pi. No registry account, personal token or local signing key is needed. Runtime data stays private. Recovery and rollback work offline.
+Independently recheck the protected `main` tip before every dispatch or retry. [Review all versions and package writers](../../docs/runbooks/home-display.md#review-the-personal-package-and-its-writers). Private is the documented default; check actual visibility. Skip the irreversible switch if already public. Verify anonymous access by digest. Only a separately approved deploy checks GitHub provenance on the Mac and stages the image on the Pi. No registry login, personal token or local signing key is needed. Recovery, rollback and [first-install withdrawal](../../docs/runbooks/home-display.md#withdraw-a-first-installation-offline) work offline.
 
 From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database and the matching `gateway/Cargo.lock`. The SBOM must show the required Rust crates at their locked versions. This does not publish or attest a release.
 
@@ -100,7 +132,7 @@ The first runs Ansible against a disposable container, rejects stale approvals a
 
 ### Stage and roll back the direct TLS viewer
 
-Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
+This is a separate Python rehearsal, **not a deployment fallback** for the Docker gateway. Run `.venv/bin/python -B -m unittest discover -s tests -p test_display_release.py` with OpenSSL for an isolated update and recovery exercise. It uses a disposable local service and TLS, not a Pi or a live Home Assistant.
 
 Build code only with `.venv/bin/python -B -m scripts.display_release build 1.0.0 "$work/release-1"` in an owner-only directory outside the checkout. Keep the reviewed controller separate from the release being installed. See `--help` for the target directory layout and service prerequisites.
 
@@ -112,21 +144,17 @@ On a separately approved and provisioned host, `deploy ROOT RELEASE` and `rollba
 
 ### Protected read-only viewer
 
-Both viewer services are separate from `make display-preview`. They need a verified registry allowlist, synchronized time on Linux and a dedicated read-only HA token file. Never forward either service to the internet. After approved startup, choose a different opaque `VIEWER` name per browser and a grant lifetime in `SECONDS`. Open the display directly and enter the private five-minute code once.
-
-**LAN gateway:** Caddy serves HTTPS. The gateway shows only the lights in the approved package and denies framing. On the host, set `CONTAINER` to the running gateway container name. Issue a code, check grants or revoke a viewer with:
+**LAN gateway:** after [approved startup](../../docs/runbooks/home-display.md#enable-https-and-the-ha-webpage), open the display HTTPS root directly in each browser profile. Issue a different opaque `VIEWER` per profile on the host. Use 1–64 letters, digits, `_` or `-`, starting with a letter or digit. Set `LIFETIME` to 1–2592000 seconds (30 days maximum). Use the verified gateway container and a new `CODE_FILE` in a private directory. Never log the code or put it in a URL.
 
 ```sh
-docker exec "$CONTAINER" /gateway issue VIEWER SECONDS
-docker exec "$CONTAINER" /gateway status [VIEWER]
-docker exec "$CONTAINER" /gateway revoke VIEWER
+(umask 077; set -C; docker exec "${CONTAINER:?}" /gateway issue "${VIEWER:?}" "${LIFETIME:?}" > "${CODE_FILE:?}")
 ```
 
-Omit `VIEWER` from `status` to list all grants. Pair again after any HTTPS origin or private package revision change, including rollback.
+Enter the code once in **Pair this browser** within five minutes, then remove the code file. A replacement code cancels the pending one; redeeming it replaces the prior session. The host-only `__Host-display` cookie uses `Secure`, `HttpOnly`, `Path=/`, `SameSite=Strict` and a `Max-Age` matching the grant. Access ends at expiry or after 12 hours idle, even if the cookie remains. Check a grant with `docker exec "$CONTAINER" /gateway status "$VIEWER"` (omit the viewer for totals). `docker exec "$CONTAINER" /gateway revoke "$VIEWER"` invalidates the pending code and session.
 
-**Native Python direct TLS only:** Use `.venv/bin/python -m scripts.display_gateway --help` for inputs. This service needs its own private TLS key and certificate and binds loopback by default. Run `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS` locally, or replace `issue …` with `status` or `revoke VIEWER`. Changing the roster, drawing or origins requires pairing again.
+**HA Webpage:** only the paired root page may be framed by the exact configured HTTPS parent. Without `gateway_ha_origin`, framing is denied. Pairing and WebSocket requests stay on the display origin. Use the same browser profile for HA; if cookies are blocked use the direct URL, not a weaker cookie policy. Pair again after a display origin, HA parent or private revision change, including rollback. HA login and viewer revocation are independent.
 
-Only the native service supports embedding. Use different same-site HTTPS hosts for the viewer and HA. Set `--parent` to the exact HA origin to allow a sandboxed HA Webpage dashboard to show the paired URL. If cookies are blocked, use the direct URL. Keep the native Home dashboard for editing and fallback.
+**Native Python direct TLS only:** `.venv/bin/python -m scripts.display_gateway --help` describes its separate inputs and optional `--parent`. It uses its own TLS key, certificate and SQLite state. Manage grants with `.venv/bin/python -m scripts.display_access DATABASE issue VIEWER --lifetime SECONDS`, `status` or `revoke VIEWER`. Do not import this database into the Rust gateway.
 
 In the browser console, `displayHealth()` shows the client version, visible page, connection and seconds since the last snapshot. This is not proof that a physical screen is lit.
 
@@ -186,6 +214,6 @@ With **only the intended frame** authorized over ADB (or selected with `ANDROID_
 
 ## Home Assistant boundary
 
-There is no deploy step. Before a trial, review the bindings, resource URLs and diff, then take a [verified encrypted snapshot](../../docs/runbooks/home-display.md#encrypted-snapshots). **Approval required** for any upload, resource registration or dashboard change. `/local` assets do not require authentication; never use that route for private geometry.
+The synthetic **3D prototype** has no deploy step. Before a trial, review the bindings, resource URLs and diff, then take a [verified encrypted snapshot](../../docs/runbooks/home-display.md#encrypted-snapshots). **Approval required** for any upload, resource registration or dashboard change. `/local` assets do not require authentication; never use that route for private geometry.
 
 For an approved synthetic trial only: on the HA Container host, stage `apartment.glb` and `three.bundle.min.js` in an otherwise unused `/config/www/` path matching the generated URLs. Register `Home-Assistant-3D-Floorplan.js` from the same release once as a module. Never replace existing files. Use a separate storage dashboard at `/apartment-pilot/studio`, not **Home**. Map only approved trial entities before saving the YAML through the raw editor. Reload the browser and confirm the assets load. To roll back, remove the trial dashboard and only its newly added, unshared resource and files. No live installation has been made.

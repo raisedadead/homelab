@@ -22,11 +22,12 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
-use crate::{DATABASE, SOCKET, access::Access, authority};
+use crate::{DATABASE, SOCKET, access::Access, authority, ha_origin};
 
 struct Probe<'a> {
     origin: &'a str,
     host: &'a str,
+    parent: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -47,6 +48,12 @@ impl Probe<'_> {
             .header(header::ORIGIN, self.origin)
             .header(header::CONNECTION, "close")
             .body(Empty::<Bytes>::new())?;
+        let paired = request.headers().contains_key(header::COOKIE);
+        let parent = if request.uri().path() == "/" && paired {
+            self.parent.as_deref()
+        } else {
+            None
+        };
         let socket = UnixStream::connect(SOCKET).await?;
         let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
         tokio::spawn(connection);
@@ -60,6 +67,18 @@ impl Probe<'_> {
                 .eq(["no-store"]),
             "unsafe caching"
         );
+        let headers = response.headers();
+        let mut policies = headers.get_all(header::CONTENT_SECURITY_POLICY).iter();
+        let policy = policies.next().context("missing policy")?.to_str()?;
+        let ancestors = policy
+            .split(';')
+            .filter_map(|d| d.trim().strip_prefix("frame-ancestors "));
+        ensure!(
+            policies.next().is_none() && ancestors.eq([parent.unwrap_or("'none'")]),
+            "unexpected framing policy"
+        );
+        let options = headers.get_all(header::X_FRAME_OPTIONS).iter();
+        ensure!(options.eq(parent.is_none().then_some("DENY")));
         Ok(response)
     }
 
@@ -86,7 +105,7 @@ impl Probe<'_> {
             .next()
             .context("missing cookie")?
             .to_str()?
-            .strip_suffix("; Secure; HttpOnly; Path=/; SameSite=Strict")
+            .strip_suffix("; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age=60")
             .context("unsafe cookie")?;
         ensure!(
             cookies.next().is_none() && session.starts_with("__Host-display="),
@@ -96,6 +115,8 @@ impl Probe<'_> {
         cookie.set_sensitive(true);
         self.get(pair(), StatusCode::FORBIDDEN).await?;
 
+        let shell = Request::get("/").header(header::COOKIE, cookie.clone());
+        self.get(shell, StatusCode::OK).await?;
         let request = Request::get("/roster.json").header(header::COOKIE, cookie.clone());
         let response = self.get(request, StatusCode::OK).await?;
         let body = Limited::new(response.into_body(), 10 * 1024 * 1024)
@@ -151,9 +172,11 @@ fn issue() -> Result<(Access, String, String)> {
 }
 
 pub async fn check(origin: &str, full: bool) -> Result<()> {
+    let host = authority(origin)?;
     let probe = Probe {
         origin,
-        host: authority(origin)?,
+        host,
+        parent: ha_origin(host)?,
     };
     let deadline = Instant::now() + Duration::from_secs(24);
     timeout(Duration::from_secs(2), probe.denied(None)).await??;
@@ -161,6 +184,7 @@ pub async fn check(origin: &str, full: bool) -> Result<()> {
         return Ok(());
     }
 
+    timeout_at(deadline, probe.get(Request::get("/"), StatusCode::OK)).await??;
     let (access, viewer, grant) = spawn_blocking(issue).await??;
     // Limit the whole exchange, not each frame. Reserve time for cleanup and never
     // cancel a database write or propagate a pairing failure before revocation.
