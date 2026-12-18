@@ -1,6 +1,7 @@
 mod access;
 mod assets;
 mod feed;
+mod office;
 mod package;
 mod probe;
 mod server;
@@ -73,6 +74,8 @@ async fn run() -> Result<()> {
     let operator = || Access::open(Path::new(DATABASE));
     match args.as_slice() {
         [cmd, origin, revision] if cmd == "serve" => server::serve(origin, revision).await,
+        [cmd, revision] if cmd == "office" => office::serve(revision).await,
+        [cmd] if cmd == "office-health" => office::health().await,
         [cmd, origin] if matches!(cmd.as_str(), "health" | "ready") => {
             probe::check(origin, cmd == "ready").await
         }

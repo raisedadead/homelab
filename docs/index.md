@@ -1,23 +1,17 @@
 # Homelab Documentation
 
-## Quick Access
-
-| Site | Host | Services | Access |
-|------|------|----------|--------|
-| Arpigesh | `home` | Homebridge, Home Assistant (Scrypted paused) | `home.tail<TAB>` |
-| Arpigesh | cluster | TBD | TBD |
-
 ## Documentation
 
 ### Sites
 - [Architecture Overview](architecture.md) - Topology
-- [How the home display works](architecture.md#home-display-how-it-works) - Startup, saved settings and the planned dashboard connection
-- [Arpigesh](sites/arpigesh.md) - Primary site (home)
+- [How the home display works](architecture.md#home-display-how-it-works) - Office, Home Assistant and the offline frame
+- [Site guide](sites/arpigesh.md) - Hosts and services
 
 ### Runbooks
 - [Ansible Playbooks](runbooks/ansible-playbooks.md) - Configuration management
 - [Bootstrap](runbooks/bootstrap.md) - New host setup
-- [Home display](runbooks/home-display.md) - Dashboard, Frameo, UI edits and encrypted snapshots
+- [Office](../apps/apartment-dashboard/README.md#office-on-a-mac) - Pi installation and laptop pairing
+- [Home display](runbooks/home-display.md) - Home Assistant edits, frame recovery, backups and optional read-only access
 - [Mac Work Tailnet](runbooks/mac-work-tailnet.md) - Work tailnet from a Mac on the personal tailnet
 - [OpenTofu](runbooks/opentofu.md) - Plan and apply the OpenTofu stacks
 

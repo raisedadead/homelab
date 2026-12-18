@@ -1,0 +1,46 @@
+# Linux ARM64 only. Stage and verify the signed release and private inputs first.
+name: apartment-office
+services:
+  office:
+    container_name: apartment-office
+    platform: linux/arm64
+    image: ghcr.io/raisedadead/apartment-gateway@sha256:${OFFICE_IMAGE_SHA256:?approved ARM64 manifest SHA256 without prefix}
+    pull_policy: never
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    # The Office binary binds only 127.0.0.1:47821 and uses HA on host loopback.
+    network_mode: host
+    command:
+      - office
+      - ${OFFICE_REVISION:?approved live package revision}
+    volumes:
+      - type: bind
+        source: /var/lib/apartment-office/package
+        target: /package
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-office/office.json
+        target: /run/private/office.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-office/token
+        target: /run/private/token
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-office/state
+        target: /state
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, /gateway, office-health]
+      interval: 30s
+      timeout: 4s
+      retries: 3

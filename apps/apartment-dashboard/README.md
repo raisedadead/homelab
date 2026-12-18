@@ -1,8 +1,60 @@
 # Apartment dashboard
 
-For everyday use, follow the [permanent display runbook](../../docs/runbooks/home-display.md#install-the-permanent-display). One read-only Rust viewer serves approved lights directly and in an HA Webpage. **This requires a new reviewed release.** Public `0.1.0` supports standalone access only and uses session cookies. Building locally does not publish or deploy anything.
+Office controls selected lights through Home Assistant. One Docker Compose service stays on the Pi, listening only on loopback. The laptop opens Ego through an SSH tunnel; it never hosts the app. The editable [Home Assistant dashboard](../../docs/runbooks/home-display.md#work-from-the-mac) remains a separate fallback. Homebridge and Apple Home stay in place.
 
-The studio and apartment previews use **synthetic** devices. Neither connects to a home or runs on the frame. The separate [Mac monitor](../../docs/runbooks/home-display.md#read-only-mac-monitor) shows live readings only when started explicitly.
+## Office on a Mac
+
+**Requires a verified release with Office support.** A read-only image cannot control lights.
+
+**How to use Office:** Open the Atlas floor plan or list and select a light for its controls. Choose Light, Dark or Auto. **Clock** returns to the Daylight clock, as does 90 seconds of inactivity.
+
+- Check for live readings. Stale or unavailable does not mean off. Turn an off light **On** explicitly before adjusting brightness, white temperature (Kelvin) or RGB where supported.
+- Office power targets available lights only. Check which changed, which were already in the requested state and which remain unconfirmed. Acknowledgement alone is not proof. After Home Assistant reconnects, commands must not replay. Check fresh readings before acting again.
+
+### Prepare a future Office installation
+
+Follow the [public GHCR release procedure](../../docs/runbooks/home-display.md#release-the-lan-gateway). Verify the signed source, GitHub build attestation, ARM64 manifest digest, anonymous pull and matching Compose file. Publication grants no access to the Pi or Home Assistant (HA).
+
+**Private setup requires separate permission.** Agree on the Pi, laptop, devices, access duration, verified encrypted backups and rollback. Keep inputs and backups outside Git. Leave any existing read-only installation, relay, credentials and state untouched.
+
+1. Verify the original signed, immutable **live v1 package** and revision, not a preview, edited subset or newly inferred mapping. Review the plan artwork too: the paired laptop sees the drawing. Confirm every light in the selected room, including unplaced lights, against approved HA registry records. Exclude groups, virtual targets and ambiguous identities. Stop on any unexpected membership.
+2. On the Mac run `.venv/bin/python -B -m scripts.office_scope` from here. Enter the absolute package directory, approved revision, exact case-sensitive package room label, independently verified HA `area_id`, then a new absolute `office.json` path in a separate `0700` directory outside Git. These are private prompts. **The package room key is not the HA area ID.** Use the actual area registry record and verify each entity's area override or, if absent, its device's area. Never guess from a name. Check the resulting light count and approve the exact policy file.
+3. **Omit the speaker** unless separately verified; the lights package does not establish its identity. For status only, `--speaker` adds prompts for the lowercase SHA-256 of the exact HA entity registry entry’s `id` (UTF-8, no newline; not `entity_id`, `unique_id` or device ID) and a display label. Verify the individual media player and its effective area first. The selector does not look up devices.
+4. Use a new, dedicated **local-only, non-owner, non-admin** HA user with permission to read the required registries and control the approved lights. Verify the account settings at issuance. The read-only token cannot control lights; never supply an administrator token. A normal HA user's token may authorize more than Office: the gateway enforces the narrower scope, not the token. Approve that risk explicitly. Provision the credential directly into a private file, never in arguments, Compose variables, browser storage, Git or logs.
+
+### Install Office on the Pi
+
+**Operator only, after approval of the exact installation and automatic restart.** Stage the verified image by manifest digest in the Pi’s local Docker Engine. Require Linux ARM64, boot-enabled Docker, Compose v2, synchronized clocks, HA on `127.0.0.1:8123`, a free `127.0.0.1:47821` and no conflicting `apartment-office` container or project. [Host networking](https://docs.docker.com/engine/network/drivers/host/) shares the Pi network namespace; the binary must bind only loopback. No published ports, proxy, DNS changes, certificates or relay are needed.
+
+Under `/var/lib/apartment-office/` pre-create an independent `package/` copy of the verified package, `office.json`, `token` and an empty persistent `state/`. Use owner `10001:10001`, directories `0700`, input files `0400`, no links. Only `state/` is writable. Keep encrypted backups separate. Never share or restore a previous viewer database to roll back.
+
+For a **separately approved installation only**, on the Pi from the directory containing [office.compose.yaml](gateway/office.compose.yaml), export `OFFICE_IMAGE_SHA256` (manifest, not config ID) and `OFFICE_REVISION` (original package revision) from the approved selection. Both are exactly 64 lowercase hex digits without prefixes. In Bash:
+
+```sh
+office() { docker compose -p apartment-office -f office.compose.yaml "$@"; }
+[[ ${OFFICE_IMAGE_SHA256:-} =~ ^[0-9a-f]{64}$ && ${OFFICE_REVISION:-} =~ ^[0-9a-f]{64}$ ]] &&
+  office config -q &&
+  office up -d --pull never --no-build --wait --wait-timeout 60 office
+```
+
+Confirm `office ps` shows one healthy service and the listener is IPv4 loopback only. On failure stop it with `office down` and investigate before retrying. Health checks the local server, not HA, light state or permissions. [Restart unless stopped](https://docs.docker.com/reference/compose-file/services/#restart) applies on process exit, not unhealthy status alone. Startup, health checks and pairing never send light commands.
+
+### Open, pair and stop after approval
+
+On a trusted Mac, finish onboarding `ego lite.app` in `/Applications` or `~/Applications`. Use a private profile without untrusted extensions, recording or proxying. Reserve port 47821. Open two interactive terminals in `apps/apartment-dashboard`. In both, set `OFFICE_HOST` to the same approved SSH alias or `user@hostname`. Require a verified host key, noninteractive public-key login and permission to run the pairing command in Docker. The launcher rejects extra forwards and proxies and [forwards only loopback over SSH](https://man.openbsd.org/ssh.1#L).
+
+1. Run `scripts/open-office "${OFFICE_HOST:?}"` and leave it in the foreground. Use only the Ego tab it opens at `http://127.0.0.1:47821/`. If the tunnel fails or the tab doesn't open, stop. Never reuse an existing listener.
+2. With clipboard history and sharing off, run `scripts/open-office --copy-code "${OFFICE_HOST:?}"` in the second terminal. In Ego, paste into **Pairing code** and choose **Pair** within five minutes. Immediately clear the clipboard with `pbcopy </dev/null`. Never paste the code into a command, URL or chat. Use one tab; the session lasts at most 12 hours. Pairing does not test lights.
+3. Close the tab **before** Ctrl-C in the first terminal. If SSH drops, close the tab immediately. Ending the tunnel does not stop the Pi service or revoke a grant. On the Pi use `docker exec apartment-office /gateway status laptop`, then `docker exec apartment-office /gateway revoke laptop`. Recheck status for `clock=ok`, zero pending and active grants and the revocation record. Record only the outcome, never credentials.
+4. To withdraw, revoke first, then `office down`. Confirm the container and both loopback listeners are gone. Retire the Office credential in HA. For rotation, plan before expiry, revoke browser access, stop, replace the private token securely and recreate the service after approval. Verify fresh readings without sending commands and revoke the superseded token. For suspected exposure revoke immediately. For rollback use only a previously approved Office image, package and policy, retain current revocations and pair again; if none exists, stay stopped.
+
+### Accept Office
+
+Only the operator tests physical lights. Confirm the intended devices and fresh readings, then check individual power, supported adjustments and room results against the lights. Reject unexpected targets, incorrect partial results or replayed commands after reconnection. Restore the intended light settings before signing off.
+
+## Other workflows
+
+The remaining sections cover layout authoring, legacy viewers, development and prototypes. None is an Office installation step. See the [operator runbook](../../docs/runbooks/home-display.md) for backups, the separate Mac monitor and frame recovery.
 
 ## Edit a private display
 
@@ -90,7 +142,7 @@ The test uses loopback HTTPS and isolated HA with fictional lights. It opens the
 
 From the repository root, `make -C ansible lan-lab` checks fictional names, DNS caching during an outage, time, HTTPS access and certificate rollback. The one-client test runs DNS and HTTPS on the same isolated address, with no upstream resolver or real dashboard. The lab uses the Ansible virtualenv, local Unbound and `dig`, and the cached Docker images pinned in [the LAN tests](../../ansible/tests/lan/). It does not publish ports, change your resolver or issue public certificates.
 
-Build the gateway locally with Rust 1.100.1, the `aarch64-unknown-linux-musl` target installed, `cargo-auditable` 0.7.8 and the locked crates cached. The LAN tests also use a cached Python Alpine image and `.scratchpad/lan-cache/websockets-15.0.1-py3-none-any.whl` for test fixtures only. Neither ships in the gateway. From the repository root, run these in order:
+Build the gateway locally with Rust 1.100.1, the `aarch64-unknown-linux-musl` target installed, `cargo-auditable` 0.7.8 and the locked crates cached. The LAN tests also use a cached Python Alpine image and the `websockets` 15.0.1 wheel for fixtures only. Neither ships in the gateway. From the repository root, run these in order:
 
 The browser check requires installed Brave Origin and locked Playwright. Keep debug and protocol logging off. The revision check needs `age` on `PATH`.
 
@@ -115,9 +167,7 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Follow the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway). With approval, use **Actions → Gateway release → Run workflow** on protected `main`. Enter an unused **version** and the independently reviewed commit as **source** (all 40 lowercase hex digits). The workflow checks both inputs against release policy and requires `main` to match `source` before building. The native ARM64 runner builds once, smoke-tests and scans the image, publishes it to `ghcr.io/raisedadead/apartment-gateway` and attests its digest. Normal CI never publishes.
-
-Independently recheck the protected `main` tip before every dispatch or retry. [Review all versions and package writers](../../docs/runbooks/home-display.md#review-the-personal-package-and-its-writers). Private is the documented default; check actual visibility. Skip the irreversible switch if already public. Verify anonymous access by digest. Only a separately approved deploy checks GitHub provenance on the Mac and stages the image on the Pi. No registry login, personal token or local signing key is needed. Recovery, rollback and [first-install withdrawal](../../docs/runbooks/home-display.md#withdraw-a-first-installation-offline) work offline.
+Use the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) for approval, publication and verification. The following local checks and read-only rollout exercises do not publish or deploy Office.
 
 From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database and the matching `gateway/Cargo.lock`. The SBOM must show the required Rust crates at their locked versions. This does not publish or attest a release.
 
@@ -216,4 +266,4 @@ With **only the intended frame** authorized over ADB (or selected with `ANDROID_
 
 The synthetic **3D prototype** has no deploy step. Before a trial, review the bindings, resource URLs and diff, then take a [verified encrypted snapshot](../../docs/runbooks/home-display.md#encrypted-snapshots). **Approval required** for any upload, resource registration or dashboard change. `/local` assets do not require authentication; never use that route for private geometry.
 
-For an approved synthetic trial only: on the HA Container host, stage `apartment.glb` and `three.bundle.min.js` in an otherwise unused `/config/www/` path matching the generated URLs. Register `Home-Assistant-3D-Floorplan.js` from the same release once as a module. Never replace existing files. Use a separate storage dashboard at `/apartment-pilot/studio`, not **Home**. Map only approved trial entities before saving the YAML through the raw editor. Reload the browser and confirm the assets load. To roll back, remove the trial dashboard and only its newly added, unshared resource and files. No live installation has been made.
+For an approved synthetic trial only: on the HA Container host, stage `apartment.glb` and `three.bundle.min.js` in an otherwise unused `/config/www/` path matching the generated URLs. Register `Home-Assistant-3D-Floorplan.js` from the same release once as a module. Never replace existing files. Use a separate storage dashboard at `/apartment-pilot/studio`, not **Home**. Map only approved trial entities before saving the YAML through the raw editor. Reload the browser and confirm the assets load. To roll back, remove the trial dashboard and only its newly added, unshared resource and files.

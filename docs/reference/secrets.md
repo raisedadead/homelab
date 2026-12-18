@@ -1,114 +1,69 @@
 # Secrets Management
 
-This document tells you where the homelab Ansible and OpenTofu configuration gets its secrets.
-
 ## Overview
 
-The secrets are in 1Password. The repository has no Ansible vault and no secret values. Ansible and OpenTofu read each secret from 1Password at run time, on the laptop only.
+Ansible and OpenTofu read credentials from 1Password on the operator's laptop at run time. Use the references in your private operator configuration, not raw values.
 
 ## Public repository
 
-The repository is public. Do not commit these:
+Keep credentials, vault and item locators, account identifiers, hostnames, network assignments, device identifiers and inventories out of public docs. Use placeholders such as `<tailnet>` and `<host>`. See [Home Assistant](home-assistant.md#do-not-commit) for configuration, exports and backups.
 
-- a secret value
-- a tailnet DNS name: write `<tailnet>` instead
-- a Tailscale `100.x` address: name the device instead
-- a public IP address
-- a MAC address or part of one, a hardware or ADB serial number, a device ID or a HomeKit pairing code
-- room and device lists, live configuration, dashboard exports, state and backups: see [Home Assistant](home-assistant.md#do-not-commit)
-
-Private IP ranges are fine. `.gitleaks.toml` checks for tailnet names, Tailscale and public IP addresses, MAC addresses, MAC tails in common entity IDs and WiZ names, labelled hardware identifiers, ADB serials, HomeKit pairing codes and common Home Assistant storage and dashboard exports. Run scans with `--redact`. Review the diff by hand too: the rules cannot recognise every identifier or inventory. `.gitleaksignore` lists old findings in the git history by fingerprint.
-
-If a finding is a false positive, add `gitleaks:allow` in a comment on that line.
+Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` cannot recognise every identifier or inventory. Use `gitleaks:allow` only for a confirmed false positive.
 
 ## Secrets
 
-| Secret | 1Password reference | Read by |
-|--------|---------------------|---------|
-| Tailscale auth key | `op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential` | `tailscale_auth_key` in `inventories/arpigesh/host_vars/home.yml` |
-| Cloudflare root token | `op://1P-CLI-AND-API/CF-Account-Token-Homelab/dqvayr3sly4gttc2zwwgr7hvqu` (the field ID of `API Token`) | `terraform/bootstrap/op.refs` |
-| Cloudflare account ID | `op://1P-CLI-AND-API/Cloudflare-Homelab-Account/account_id` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
-| `mrugesh.net` zone ID | `op://1P-CLI-AND-API/Cloudflare-Homelab-Account/zone_id_mrugesh_net` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs` |
-| OpenTofu state passphrase | `op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password` | `terraform/bootstrap/op.refs`, `terraform/cloudflare/op.refs`, `terraform/tailscale/op.refs` |
-| R2 state keys and endpoint | `op://1P-CLI-AND-API/Homelab-Tofu-State-R2/username`, `password`, `endpoint` | `terraform/backend.refs` |
-| Cloudflare DNS token | `op://1P-CLI-AND-API/Homelab-Tofu-DNS-Token/password` | `terraform/cloudflare/op.refs` |
-| R2 backup keys, endpoint and bucket | `op://1P-CLI-AND-API/Homelab-Backups-R2/username`, `password`, `endpoint`, `bucket` | Nothing reads it today. |
-| Homebridge PIN, Xiaomi tokens and bridge IDs | the Environment `homelab-homebridge`: `HOMEBRIDGE_PIN`, `XIAOMI_TOKEN_LIVING`, `XIAOMI_TOKEN_OFFICE`, `XIAOMI_TOKEN_BEDSIDE`, `HOMEBRIDGE_BRIDGE_ID`, `HOMEBRIDGE_WIZ_BRIDGE_ID`, `HOMEBRIDGE_ELGATO_BRIDGE_ID`, `HOMEBRIDGE_XIAOMI_BRIDGE_ID` | `ansible/.envrc` (`op run --environment`) |
-| Home Assistant token (admin, long-lived) | `op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential` | `hass-cli` and [home-dashboard](../runbooks/home-display.md). Never store it on the frame. |
-| Local snapshot age identity | `op://1P-CLI-AND-API/Homelab-Home-Snapshot-Age/password` | `scripts/home-snapshot`, created once by `init` |
-| Frame app signing key | `Homelab-Frame-Signing` in `1P-CLI-AND-API` | `scripts/home-frame-sign` reads the encrypted Android keystore and password. Keep this item for all updates. |
-| Tailscale OAuth client and DNS nameservers | `op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/fjnxw5mzofgvnpk3vira5mieza` (the field ID of `Client ID`), `sa5rucda74z3gxx3yapljb5oiy` (the field ID of `Client secret`), `dns_nameserver`, `split_dns_nameserver` | `terraform/tailscale/op.refs` |
+- Keep the Home Assistant admin token off the frame. See [Home Assistant](home-assistant.md#change-a-name-with-hass-cli) and [home-dashboard](../runbooks/home-display.md).
+- `scripts/home-snapshot init` creates the local snapshot age identity once. Retain it for recovery.
+- `scripts/home-frame-sign` reads the encrypted Android keystore and password. Keep the same signing key for all Frame updates.
 
 ### LAN gateway
 
-The [public gateway image](../runbooks/home-display.md#release-the-lan-gateway) needs no registry account, personal access token or local signing key. Only the manual release workflow on protected `main` publishes, using the built-in `GITHUB_TOKEN` and GitHub attestations. On approved deploys the Mac uses its GitHub CLI session for the attestation API only. The Pi pulls anonymously. Home Assistant credentials and private display data stay outside the image.
-
-The old `Homelab-Gateway-Release` entry and gateway SSH signing key are obsolete. Do not populate or use them. Any removal is a separate operator decision. The Frame app signing key is unrelated and still required.
+The [public gateway image](../runbooks/home-display.md#release-the-lan-gateway) needs no registry account, personal access token or local signing key. Only the manual release workflow on protected `main` publishes, using `GITHUB_TOKEN` and GitHub attestations. On approved deploys, the operator uses GitHub CLI for the attestation API only. The target pulls anonymously. Keep Home Assistant credentials and private display data outside the image.
 
 ### OpenTofu
 
-- **Refs files:** `terraform/backend.refs` and `terraform/<stack>/op.refs` hold only `NAME=op://...` lines. They hold no values.
-- **How OpenTofu reads them:** the `.envrc` of each stack runs `op inject` on its refs files through direnv. `op inject` reads `OP_ACCOUNT` to pick the 1Password account. The `onepassword` provider of the `bootstrap` stack also reads `OP_ACCOUNT`, and 1Password asks you to approve each `tofu` run of that stack. The commands are in the [OpenTofu runbook](../runbooks/opentofu.md).
-- **Made by hand:** `CF-Account-Token-Homelab`, `Cloudflare-Homelab-Account`, `Homelab-Tofu-State-Passphrase` and `Homelab-Tailscale-OAuth`.
-- **Made by the `bootstrap` stack:** `Homelab-Tofu-State-R2` (the R2 state keys and the endpoint), `Homelab-Tofu-DNS-Token` and `Homelab-Backups-R2` (the R2 backup keys, the endpoint and the bucket). In the Cloudflare dashboard, the three tokens are `homelab-tofu-state`, `homelab-tofu-dns` and `homelab-backups`.
-- **After a pull:** read the change to `terraform/.envrc` and the refs files before you enter a stack folder. The command is in the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
-- **Root token:** use it only for `bootstrap` runs. It holds "Account API Tokens: Read and Edit" and "Workers R2 Storage: Read and Edit" on the account, and "DNS: Read and Edit" and "Zone: Read" on `mrugesh.net` only. Make it in the dashboard: a `cf` OAuth login cannot grant "Account API Tokens Write".
+- Review `terraform/.envrc`, `terraform/backend.refs` and `terraform/<stack>/op.refs` before entering a stack folder after a pull. See the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
+- Refs files use `NAME=op://...`, not secret values. Each stack's `.envrc` runs `op inject` through direnv. `OP_ACCOUNT` selects the account for injection and the `bootstrap` stack's `onepassword` provider.
+- Supply the Cloudflare root token, account and zone IDs, state passphrase and Tailscale OAuth credentials and DNS inputs privately. `bootstrap` creates the R2 state and backup credentials and the scoped DNS token.
+- Use the root token only for `bootstrap`. Create it in the Cloudflare dashboard: `cf` OAuth cannot grant Account API Tokens Write. Grant Account API Tokens and Workers R2 Storage read/edit on the target account, and DNS read/edit and Zone read only on the target zone.
 
 ### Tailscale auth key
 
-- **Used by:** `roles/services/tailscale`
-- **Purpose:** Joins a new node to the tailnet
-- **Where to get it:** [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys) → Generate auth key
-- **Key settings:**
-  - Reusable: No (one-time key)
-  - Pre-approved: Yes
-  - Tags: `tag:services`
-- **How Ansible reads it:** `host_vars/home.yml` sets `tailscale_auth_key` to a `pipe` lookup that runs `op read --account my.1password.com op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential`.
-- **When Ansible reads it:** only when the node must join the tailnet. An inventory read, `--syntax-check`, `--list-tasks` and a services run on a node that is already on the tailnet do not call `op`.
+`roles/services/tailscale` uses `tailscale_auth_key` to join a new node. The inventory's `pipe` lookup calls `op read` only when a join is needed, not during inventory reads, `--syntax-check`, `--list-tasks` or normal runs on an enrolled node.
 
 ### Homebridge secrets
 
-- **Where:** the 1Password Environment `homelab-homebridge`. An Environment holds key-value secrets for one consumer, apart from the vault items.
-- **Bridge IDs:** the 4 bridge usernames look like MAC addresses. Keep them out of the repository.
-- **How Ansible reads them:** when you enter `ansible/`, direnv runs `ansible/.envrc`. It loads the root `.envrc` for `OP_ACCOUNT`, then runs `op run --account "$OP_ACCOUNT" --environment <ID> -- direnv dump`, and 1Password asks you to approve the read. `op run` takes the Environment ID, not the name. The ID is in `ansible/.envrc`.
-- **What the role does:** it reads the secrets with `lookup('ansible.builtin.env', ...)` when seeding a missing config, rendering a candidate or explicitly replacing the config. Normal runs keep the live config, including UI edits.
-- **Change a value:** in the 1Password app, open **Developer** > **View Environments** > `homelab-homebridge`, and edit the secret. Then run `direnv reload` in `ansible/`. Follow the [Homebridge procedure](../sites/arpigesh.md#homebridge) to reconcile the new value with the live config. A normal play does not rotate existing credentials.
+Run the play from `ansible/`. Its `.envrc` loads `OP_ACCOUNT` from the root `.envrc` and uses `op run --environment` with the configured 1Password Environment ID, not its name. Keep pairing PINs, device tokens and bridge IDs private.
 
-Do not run the Homebridge play outside `ansible/`, where direnv does not load the secrets.
+To change a value, open **Developer > View Environments** in 1Password, edit the configured Environment, then run `direnv reload` in `ansible/`. Follow the [Homebridge procedure](../sites/arpigesh.md#homebridge) to reconcile the live config. The role reads environment values when seeding, rendering a candidate or explicitly replacing the config. Normal runs preserve UI edits and do not rotate credentials.
 
 ## Workflow
 
 ### Make a new key
 
-1. Generate a one-time, pre-approved key with tag `tag:services` in the Tailscale Admin Console.
-2. Save it over the `credential` field of the 1Password item `Tailscale-Homelab-Auth-Key` in the vault `1P-CLI-AND-API`.
+Generate a one-time, pre-approved key with `tag:services` in the [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys). Save it to the 1Password field referenced by `tailscale_auth_key` in the target inventory.
 
 ### Test the key without showing it
 
+From `ansible/`, set `TAILSCALE_AUTH_KEY_REF` to the private 1Password reference and `INVENTORY_HOST` to the target inventory name. Approve each read. These checks verify the prefix, not whether the key is unused or unexpired.
+
 ```bash
-cd ~/DEV/rd/homelab/ansible
+# Expect 1
+op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^tskey-auth-'
 
-# Prints 1 when the item holds a Tailscale auth key
-op read --account my.1password.com "op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential" | grep -c '^tskey-auth-'
-
-# Prints "msg": true when Ansible reads the key
-ansible localhost -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
+# Expect "msg": true
+ansible localhost -m ansible.builtin.debug -e "target=${INVENTORY_HOST:?}" -a "msg={{ hostvars[target].tailscale_auth_key is match('tskey-auth-') }}"
 ```
-
-1Password asks you to approve each read.
 
 ### Run the services play
 
 ```bash
-make services SITE=arpigesh
+make services SITE="${SITE:?}"
 ```
 
-If the node must join the tailnet, 1Password asks you to approve the read. If the play stops with `lookup_plugin.pipe(op read …) returned 1`, unlock 1Password, test the key, and run the play again.
+If a join stops with `lookup_plugin.pipe(op read …) returned 1`, unlock 1Password, test the key and run the play again.
 
 ## Security Notes
 
-- No secret value is in the repository. The inventory holds only the `op read` command, and the refs files hold only `op://` references.
-- OpenTofu encrypts its state and plans with the state passphrase.
-- The Tailscale tasks that use the key have `no_log: true`.
-- A one-time key works for one node only. Make a new key for each join.
-- Ansible runs only from the laptop, where 1Password is installed.
+- OpenTofu encrypts state and plans with the state passphrase.
+- Tailscale tasks that use the key have `no_log: true`. Make a new key for each join.

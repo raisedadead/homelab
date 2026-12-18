@@ -10,20 +10,20 @@ make install
 direnv allow
 ```
 
-`direnv allow` lets `ansible/.envrc` run. It puts `.venv/bin` on the `PATH` and sets `ANSIBLE_INVENTORY` to the arpigesh inventory, so you run `ansible-playbook` with no `-i`. It also loads the Homebridge secrets from 1Password each time you enter `ansible/`, and 1Password asks you to approve the read. The root `.envrc` must set `OP_ACCOUNT`. See [Secrets Management](../reference/secrets.md#homebridge-secrets).
+`direnv allow` lets `ansible/.envrc` run. It puts `.venv/bin` on the `PATH` and sets `ANSIBLE_INVENTORY`, so you run `ansible-playbook` with no `-i`. It also loads the Homebridge secrets from 1Password each time you enter `ansible/`, and 1Password asks you to approve the read. The root `.envrc` must set `OP_ACCOUNT`. See [Secrets Management](../reference/secrets.md#homebridge-secrets).
 
 ## Directory Structure
 
 ```
 ansible/
 ├── inventories/
-│   ├── arpigesh/           # Primary site
-│   │   ├── hosts.yml
-│   │   ├── group_vars/
-│   │   │   └── all/
-│   │   │       └── main.yml  # Site-wide vars
-│   │   └── host_vars/
-│   │       └── home.yml    # Host vars; reads the Tailscale key from 1Password
+│   └── <site>/
+│       ├── hosts.yml
+│       ├── group_vars/
+│       │   └── all/
+│       │       └── main.yml  # Site-wide vars
+│       └── host_vars/
+│           └── <host>.yml  # Host vars; reads the Tailscale key from 1Password
 ├── roles/
 │   ├── base/               # System setup
 │   │   ├── user/
@@ -62,11 +62,11 @@ ansible/
 
 ## Usage
 
-Run each command in `ansible/`.
+Run each command in `ansible/`. Check `ANSIBLE_INVENTORY` and set `SITE` and `LAB_HOST` to the site and host from your private inventory.
 
 ```bash
 # Bootstrap
-ansible-playbook playbooks/bootstrap.yml -l home
+ansible-playbook playbooks/bootstrap.yml -l "${LAB_HOST:?}"
 
 # With tags
 ansible-playbook playbooks/bootstrap.yml --tags user,ssh
@@ -75,53 +75,51 @@ ansible-playbook playbooks/bootstrap.yml --tags user,ssh
 ansible-playbook playbooks/services.yml
 
 # Limit to specific host
-ansible-playbook playbooks/site.yml -l home
+ansible-playbook playbooks/site.yml -l "${LAB_HOST:?}"
 ```
 
 ### Using Make
 
 ```bash
-# SITE defaults to arpigesh
-
 # Test connection
-make ping
+make ping SITE="${SITE:?}"
 
 # Check system status
-make check
+make check SITE="${SITE:?}"
 
 # Bootstrap new host
-make bootstrap HOST=home
+make bootstrap SITE="${SITE:?}" HOST="${LAB_HOST:?}"
 
 # Deploy services (1Password asks to approve the Tailscale key when a node joins)
-make services
+make services SITE="${SITE:?}"
 
 # Deploy applications
-make apps
+make apps SITE="${SITE:?}"
 
 # Full site deployment
-make site
+make site SITE="${SITE:?}"
 
 # System maintenance
-make update
-make reboot
+make update SITE="${SITE:?}"
+make reboot SITE="${SITE:?}"
 ```
 
 ## Secrets
 
-There is no Ansible vault. The Tailscale auth key is in 1Password at `op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential`. `tailscale_auth_key` in `inventories/arpigesh/host_vars/home.yml` reads it with `op read` at run time, on the laptop only, and only when the node must join the tailnet. See [Secrets Management](../reference/secrets.md).
+There is no Ansible vault. `tailscale_auth_key` in `inventories/<site>/host_vars/<host>.yml` reads the key from 1Password with `op read` on the laptop only when the node must join the tailnet. See [Secrets Management](../reference/secrets.md).
 
 ## Variables
 
-### Site Vars (`inventories/arpigesh/group_vars/all/main.yml`)
+### Site Vars
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `default_user` | `mrugesh` | Primary user |
-| `default_github_users` | `[raisedadead]` | SSH key sources |
-| `default_locale_lang` | `en_US.UTF-8` | System locale |
-| `default_timezone` | `Asia/Kolkata` | Timezone |
-| `default_domain` | `lan.mrugesh.net` | FQDN domain |
-| `default_tailscale_tags` | `tag:services` | Tailscale ACL tags |
+| Variable | Description |
+|----------|-------------|
+| `default_user` | Primary user |
+| `default_github_users` | GitHub accounts for SSH keys |
+| `default_locale_lang` | System locale |
+| `default_timezone` | Timezone |
+| `default_domain` | FQDN domain |
+| `default_tailscale_tags` | Tailscale ACL tags |
 
 ### Site Overrides
 

@@ -1,170 +1,65 @@
-# Scrypted Play-Area Camera
+# Scrypted camera
 
-Operator runbook for the play-area camera: a spare **Nothing Phone 1** running the Android **IP Webcam** app emits RTSP on the LAN; **Scrypted** on host `home` bridges that RTSP feed into HomeKit; an **Apple TV** home hub performs HomeKit Secure Video (HSV) end-to-end encrypted recording to iCloud+.
+Use the private site configuration for the camera reservation, Scrypted admin URL and deployment target.
 
 ## Privacy Invariants
 
-These are non-negotiable. Every phase preserves them.
-
-| ID  | Invariant                                                               |
-| --- | ----------------------------------------------------------------------- |
-| V1  | Camera phone (`192.168.1.201`) has **zero internet egress** — LAN only. |
-| V2  | RTSP never leaves the LAN. **No port-forward**, no NAT exposure.        |
-| V3  | Only HSV (E2E-encrypted on the Apple TV) leaves the house, to iCloud+.  |
-| V4  | Tailscale is **admin-only**, never stream transport.                    |
-| V5  | Scrypted is **never** fronted by cloudflared.                           |
-
-## Topology
-
-```
-Nothing Phone 1 (192.168.1.201)        home (192.168.1.200)            Apple TV (home hub)
-  Android IP Webcam app          --->   Scrypted v0.143.0        --->    HomeKit Secure Video
-  RTSP H.264 + audio                    RTSP -> HomeKit bridge           E2E encrypt -> iCloud+
-  LAN only, no egress (V1)              https://home:10443
-```
-
-______________________________________________________________________
+- **V1:** Block all camera internet access, including cellular and IPv6.
+- **V2:** Keep RTSP on the LAN. Never forward ports or expose the feed through NAT.
+- **V3:** Use only HomeKit for remote viewing and end-to-end encrypted HomeKit Secure Video (HSV) for cloud recording.
+- **V4:** Use Tailscale for administration only, never for stream transport.
+- **V5:** Never expose Scrypted through cloudflared.
 
 ## Phase 0 - Prereqs
 
-1. **iCloud+ tier**: confirm at least **50 GB** (covers 1 HSV camera). On iPhone: Settings -> Apple ID -> iCloud -> Manage Account Storage. One camera needs the 50 GB tier; HSV recordings do **not** count against the storage quota, but the tier gate still applies.
-1. **Apple TV home hub**: confirm an Apple TV (or HomePod) is present, signed into the same Apple ID, and set as a home hub. In the Home app: Home Settings -> Home Hubs & Bridges -> the Apple TV shows **Connected**. The hub must be on the same subnet as `home` (no VLAN split) — see V3.
-1. **Static IP reservation**: on the router, create a **DHCP reservation** binding the Nothing Phone 1 MAC to `192.168.1.201`. Verify the lease is reserved (not just currently leased) so the address never drifts.
-
-______________________________________________________________________
+1. Confirm the iCloud+ plan supports the required number of HSV cameras. In the Home app, check **Home Settings > Home Hubs & Bridges** for a **Connected** hub.
+1. Reserve the camera address on the router using its network interface's MAC address. Verify the reservation, not just the current lease.
+1. Prepare the camera app before isolation. Keep streaming off until the network controls are in place.
 
 ## Phase 1 - IP Webcam (camera phone)
 
-1. Install **IP Webcam** (Android) on the Nothing Phone 1 — Play Store `https://play.google.com/store/apps/details?id=com.pas.webcam` (developer *Thyoni Tech*). Closed-source / freemium; not on F-Droid. Minimal Google footprint (P7): sign into Play only if the install requires it; grant **camera + microphone only**, deny location.
-
-1. Open the app -> scroll to **Connection settings** / **Local broadcasting**:
-
-   - Enable **RTSP** streaming.
-   - Video codec: **H.264** (HomeKit requires H.264 — never H.265).
-   - Audio: **enabled** (e.g. AAC/Opus as offered).
-
-1. Set a **username and password** for the stream (keep it simple alphanumeric — no special characters, since Scrypted's RTSP plugin needs clean URL credentials).
-
-1. **Disable battery optimization** for IP Webcam and keep the app in the **foreground** (start the server, leave the screen on or use the app's "keep awake" option). Android: Settings -> Apps -> IP Webcam -> Battery -> **Unrestricted**.
-
-1. Keep the phone on **wall power** permanently (continuous streaming drains battery).
-
-1. Note the **RTSP URL shape**:
-
-   ```
-   rtsp://<user>:<pass>@192.168.1.201:<port>/<path>
-   ```
-
-   The app displays the exact port and path on its running-server screen (commonly `:8080` HTTP with an RTSP port like `:5554`/`:8554`, path often `/h264_ulaw.sdp` or `/h264_pcm.sdp` — read it off the app, do not assume).
-
-1. **Validate on-LAN** from another LAN host (a laptop on `192.168.1.0/24`, **not** over Tailscale — V4):
-
-   ```bash
-   ffprobe -rtsp_transport tcp "rtsp://<user>:<pass>@192.168.1.201:<port>/<path>"
-   ```
-
-   Or open the same URL in **VLC** (Media -> Open Network Stream). Confirm a video stream with codec `h264` and an audio track. If ffprobe reports the streams, the feed is good.
-
-______________________________________________________________________
+1. For [IP Webcam on Android](https://play.google.com/store/apps/details?id=com.pas.webcam), grant camera and microphone access only. Deny location.
+1. Under **Connection settings > Local broadcasting**, select RTSP, H.264 video and audio. Set unique stream credentials.
+1. For continuous streaming, provide power, set the app's battery mode to **Unrestricted** and keep the app in the foreground.
 
 ## Phase 2 - Isolation (invariant V1)
 
-> **Trust model:** IP Webcam is closed-source, so trust is enforced at the network layer — not the app. This isolation plus the V1 check are the real privacy control: a fully WAN-blocked phone cannot exfiltrate regardless of app internals. A self-hosted open-source camera app may replace IP Webcam later; the isolation requirement is identical either way.
-
-Block all WAN egress for the camera phone. Either approach is acceptable.
-
-- **Option A — IoT VLAN**: move `192.168.1.201` onto the IoT VLAN with a firewall policy that permits `LAN -> home` (so Scrypted can pull RTSP) and **denies** the phone any route to WAN/internet.
-- **Option B — Firewall rule**: on the gateway, add a rule blocking outbound WAN for source `192.168.1.201`, allowing only intra-LAN (`192.168.1.0/24`) traffic.
+Disable cellular data and other uplinks. Use a gateway firewall rule or isolated VLAN to deny camera traffic to the internet on both IPv4 and IPv6. Allow Scrypted to initiate RTSP connections to the camera and receive replies.
 
 ### Verify zero egress (V1)
 
-On the gateway, run tcpdump filtered to the phone IP, excluding LAN destinations. Any captured packet is a violation.
-
-```bash
-tcpdump -ni any 'host 192.168.1.201 and not net 192.168.1.0/24'
-```
-
-Let it run for a few minutes while the camera streams and motion occurs. **Expect zero packets.** If anything appears, the egress block is leaking — fix the firewall/VLAN before proceeding. This check is **invariant V1**.
-
-______________________________________________________________________
+1. Check the gateway's outbound rules and counters. Confirm that an attempted internet connection from the camera is blocked. Stop if it succeeds.
+1. Start the camera server and read the RTSP port and path from the app. From an authorized LAN client, open `rtsp://<camera-address>:<port>/<path>` in **VLC > Open Network Stream**. Enter credentials at the prompt, not in the URL. Confirm H.264 video and audio.
+1. Monitor gateway forwarding logs during streaming and motion. Distinguish blocked attempts from forwarded traffic. If any camera traffic reaches the WAN, stop streaming and correct isolation before proceeding.
 
 ## Phase 3 - Deploy Scrypted
 
-> **NOTE — Scrypted is off.** Since the 2026-11-23 rebuild, host `home` is not in `scrypted_stack`, so `apps.yml` does not deploy Scrypted. The Scrypted data is in the backup on the Mac. Scrypted comes back when `home` is in `scrypted_stack` again. Then use `-t scrypted` so that the run does not change the other apps.
+1. Confirm the intended host belongs to `scrypted_stack` in private inventory. For a rebuild, locate the encrypted backup of the persistent volume before provisioning a new instance.
+1. From `ansible/`, set `INVENTORY` to the inventory path and `TARGET` to that single host. Limit the play to Scrypted:
 
-1. From the `ansible/` directory, run **exactly**:
-
-   ```bash
-   ansible-playbook playbooks/apps.yml -t scrypted -i inventories/arpigesh/hosts.yml
+   ```sh
+   ansible-playbook -i "${INVENTORY:?}" playbooks/apps.yml -l "${TARGET:?}" -t scrypted
    ```
 
-   This deploys the Scrypted role only: `ghcr.io/koush/scrypted:v0.143.0`, `network_mode: host` (required for HomeKit mDNS discovery), `restart: unless-stopped`, volume `./volume:/server/volume`.
-
-1. Open the Scrypted web UI at **https://home:10443** (HTTPS only; accept the self-signed certificate warning on first access). Create the admin login on first run.
-
-1. In **Plugins**, install:
-
-   - `@scrypted/rtsp`
-   - `@scrypted/rebroadcast`
-   - `@scrypted/prebuffer-mixin`
-   - `@scrypted/homekit`
-
-1. **Add the RTSP camera**: use the RTSP plugin to add a camera with the URL and creds from Phase 1:
-
-   ```
-   rtsp://<user>:<pass>@192.168.1.201:<port>/<path>
-   ```
-
-   Add all available streams (Main + Substream if present). Verify the codec is **H.264** (not H.265). Prefer **Digest** authorization over Basic if the camera offers it.
-
-1. **Enable prebuffer**: the rebroadcast + prebuffer-mixin plugins are automatic once installed — they hold ~10 s of recent video in memory so HSV notifications include pre-event footage. Confirm the rebroadcast mixin is enabled on the camera device.
-
-1. Confirm the **HomeKit** plugin is enabled on the camera device (Accessory Mode by default — each camera pairs individually, not via the bridge meant for switches).
-
-______________________________________________________________________
+1. Open the private HTTPS admin URL. Verify the certificate before signing in. Create the admin login only on a fresh installation.
+1. In **Plugins**, install `@scrypted/rtsp`, `@scrypted/rebroadcast`, `@scrypted/prebuffer-mixin` and `@scrypted/homekit`.
+1. Add the camera in the RTSP plugin using the verified stream settings and credentials. Prefer Digest over Basic if supported. Add any substream and confirm H.264.
+1. Enable rebroadcast and prebuffering for pre-event footage. Enable HomeKit in **Accessory Mode** to pair the camera individually.
 
 ## Phase 4 - HomeKit + HSV
 
-All of this happens in the **iOS Home app** (not the Scrypted web UI).
-
-1. In the Scrypted web UI, open the camera device -> **HomeKit Settings** -> note the QR code and the 8-digit manual setup code (`XXX-XX-XXX`).
-1. iOS Home app -> **+** -> Add Accessory -> **scan the QR code** (or enter the 8-digit code if the scan fails). Pair the camera.
-1. **Assign the Apple TV as home hub** (Phase 0 already confirmed it — verify it shows **Connected** under Home Settings -> Home Hubs & Bridges).
-1. **Enable HomeKit Secure Video**: tap the camera -> Settings -> **Stream & Recording** -> select **Record video when motion is detected**. Set retention to **10 days** (rolling).
-1. **Activity zones**: Settings -> **Activity Zones** -> draw zones over the play area / walkway, exclude landscaping/vegetation to cut false triggers.
-1. **Notifications**: enable **motion**, **person**, and **animal** notifications as desired (Settings -> Notifications).
-
-> HSV recording requires the Apple TV home hub on the **same subnet** as `home` (V3). If the hub and Scrypted are split across VLANs, recording will not initiate.
-
-______________________________________________________________________
+1. In Scrypted, open the camera's **HomeKit Settings**. In the Home app, choose **Add Accessory** and scan the QR code or enter the manual setup code. Keep both private.
+1. If discovery fails, check local connectivity and mDNS between Scrypted and the home hub. Do not open internet-facing ports.
+1. In the Home app, open the camera's **Stream & Recording** settings and enable recording on motion. Configure activity zones and notifications.
 
 ## Phase 5 - Remote verify
 
-Confirm the away-from-home path works **without any port-forward** (V2).
-
-1. On an iPhone signed into the Home, turn **Wi-Fi off** (force cellular).
-1. Open the Home app -> the camera -> confirm **live view** loads over cellular.
-1. Trigger motion in front of the camera -> confirm a **motion/person notification** arrives on the phone, and the HSV clip is viewable.
-
-This proves the remote path runs entirely through Apple's HomeKit relay + the Apple TV hub — no inbound NAT, no port-forward, no cloudflared (V2, V5).
-
-______________________________________________________________________
+Check that no port forwards or public tunnels expose the camera or Scrypted. On an authorized phone, turn off Wi-Fi and disconnect any VPN. Over cellular, confirm live view in the Home app, trigger motion and check the notification and recorded HSV clip. Remote playback alone does not verify isolation.
 
 ## Phase 6 - Audio detection (optional)
 
-If you want sound-based triggers in addition to motion:
-
-1. In the Scrypted web UI, install an audio-detection / audio-volume mixin add-on.
-1. Enable it on the camera device and tune the threshold.
-1. The detection surfaces as a HomeKit sensor; configure its notifications in the iOS Home app like any other trigger.
-
-______________________________________________________________________
+Enable an audio detection mixin on the camera in Scrypted, tune its threshold and configure sensor notifications in the Home app.
 
 ## Credentials
 
-The RTSP **username/password** live in two places only:
-
-- The **IP Webcam** app on the Nothing Phone 1.
-- The **Scrypted web UI** camera config (stored in Scrypted's persistent `volume/`).
-
-Store them in **1Password** for recovery. **Never commit them** to the repo in plaintext. They are not stored in `docker-compose.yml` or any tracked file.
+Store stream credentials in the camera app and Scrypted camera settings. Keep a recovery copy in the private password manager. Protect backups of the Scrypted `volume/`, which contains camera settings. Never put credentials in tracked files, shell history or logs.

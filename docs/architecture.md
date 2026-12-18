@@ -1,51 +1,12 @@
 # Architecture Overview
 
-One site. Remote access is through the Tailscale mesh VPN.
-
 ## Topology
 
-```
-┌─────────────────────────────────────┐
-│           ARPIGESH (Primary)        │
-│                                     │
-│  ┌─────────────────────────────┐    │
-│  │   DeskPi Super6C Cluster    │    │
-│  │   6x Raspberry Pi CM4       │    │
-│  │   (details TBD)             │    │
-│  └─────────────────────────────┘    │
-│                                     │
-│  ┌─────────────────────────────┐    │
-│  │   Standalone Raspberry Pi 5 │    │
-│  │   hostname: home            │    │
-│  │                             │    │
-│  │   - Homebridge              │    │
-│  │   - Home Assistant :8123    │    │
-│  │   - Scrypted (paused)       │    │
-│  │   - Tailscale               │    │
-│  └─────────────────────────────┘    │
-│                                     │
-│  ┌─────────────────────────────┐    │
-│  │   Nothing Phone 1           │    │
-│  │   192.168.1.201             │    │
-│  │   Android IP Webcam (RTSP)  │    │
-│  │   LAN-only, no WAN egress   │    │
-│  └─────────────────────────────┘    │
-│                                     │
-│  ┌─────────────────────────────┐    │
-│  │   Apple TV (home hub)       │    │
-│  │   HomeKit Secure Video      │    │
-│  │   E2E -> iCloud+            │    │
-│  └─────────────────────────────┘    │
-│                                     │
-└──────────────┬──────────────────────┘
-               │
-           Tailscale
-          (MagicDNS)
-```
+The Pi hosts containerized services. Clients use the local network or an authorized Tailscale connection. Office uses a dedicated SSH tunnel rather than a public listener.
 
 ## Home display: how it works
 
-The Raspberry Pi runs Home Assistant and Homebridge. The frame starts independently. It currently shows **Coming soon**, not the live Home Assistant dashboard. Solid lines show what works today. Dashed lines show the planned read-only connection.
+The editable Home Assistant dashboard remains a separate fallback. Dashed lines show the [Office connection](../apps/apartment-dashboard/README.md#office-on-a-mac). The offline frame starts independently.
 
 ```mermaid
 flowchart LR
@@ -54,7 +15,8 @@ flowchart LR
     subgraph pi[Raspberry Pi]
         ha[Home Assistant] --> haData[(Dashboard and device settings)]
         hb[Homebridge] --> hbData[(Settings and pairings)]
-        ha -.->|Selected device state| gateway[Display gateway]
+        ha -.->|Selected readings| gateway[Office]
+        gateway -.->|Approved light commands| ha
     end
     subgraph frame[Photo frame]
         power[Wall power] --> android[Android Home]
@@ -63,23 +25,21 @@ flowchart LR
         display -->|Top-right button| recovery
         recovery -->|Open stock app| stock[Frameo]
     end
-    gateway -.->|Read-only snapshots| display
-    mac[Mac] -->|Signed updates over ADB| android
-    mac -->|Read selected states over SSH| ha
-    mac -->|Temporary read-only view| monitor[Local browser]
+    mac[Mac laptop] -->|Signed updates over ADB| android
+    mac -.->|Ego via SSH tunnel| gateway
 ```
 
 ### When power returns
 
-Android starts **Home display** as its default Home app. The launcher tells the frame to dismiss its startup logo, briefly shows recovery controls, then opens the local screen. Neither Wi-Fi nor a connected Mac is required by the app. Frameo stays installed so you can switch back.
+When **Home display** is the default Android Home app, it briefly shows recovery controls, then opens the local screen without Wi-Fi or a connected Mac. Keep Frameo installed so you can switch back.
 
 ### Where changes live
 
-Home Assistant and Homebridge save web edits on the Pi. Ansible manages the services without replacing those edits. Encrypted snapshots protect the saved settings. The frame app lives in Git and uses the same signing key for each update. ADB is for maintenance, not startup.
+Home Assistant saves UI and CLI edits on the Pi. Ansible manages the services without replacing saved dashboards, Homebridge settings or Apple Home pairings. Keep private layout inputs and encrypted backups outside Git. The frame uses the same signing key for each update. ADB is for maintenance, not startup.
 
 ### How the dashboard will connect
 
-The frame will initiate a connection to the Pi. The gateway will send a fresh snapshot of selected devices on connection, on change and after reconnection. Home Assistant credentials stay off the frame. The display will distinguish a lost connection from a device being off. This is a separate view of device state, not a copy of the dashboard layout edited in Home Assistant.
+Office uses one always-on Compose service on Pi loopback, with `restart: unless-stopped`. The laptop opens a temporary SSH tunnel and pairs in Ego. Closing the tunnel leaves the service running. The gateway keeps HA credentials on the Pi, limits controls to verified Office lights and discards pending commands on reconnect. Speaker status requires separate identity verification.
 
 See the [home display runbook](runbooks/home-display.md) for editing, recovery and backups.
 
@@ -93,4 +53,4 @@ See the [home display runbook](runbooks/home-display.md) for editing, recovery a
 
 ## Sites
 
-- [Arpigesh](sites/arpigesh.md) - Primary site, home
+- [Site guide](sites/arpigesh.md) - Hosts and services

@@ -1,0 +1,29 @@
+#pairing {
+  display: grid;
+  align-content: center;
+  min-height: 100svh;
+  width: min(21rem, 86vw);
+  margin-inline: auto;
+  padding-block: var(--inset);
+}
+#pairing h1 { margin-bottom: .8em; font-weight: 550; }
+#hint { margin-top: .25em; color: var(--muted); font-size: .95rem; }
+#pairing input, #pairing button {
+  width: 100%;
+  min-height: 48px;
+  margin-block: .75rem;
+  padding: .9rem;
+  border-radius: .85rem;
+  font: inherit;
+}
+#pairing input { display: block; color: inherit; background: transparent; border: 1px solid var(--muted); }
+#pairing input:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+#pairing button { gap: .4em; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+#pairing button:disabled { opacity: .65; cursor: progress; }
+#pair-status { min-height: 2.6em; }
+.detail output { display: block; margin-block: .5em; font-size: .94em; color: var(--muted); }
+#connection[data-state="stale"] ~ #stage .detail output { color: var(--accent); font-weight: 600; }
+@media (max-width: 32rem) {
+  :root { --notice: calc(44px + env(safe-area-inset-top)); }
+  #connection { display: grid; align-content: center; white-space: normal; line-height: 1.35; }
+}

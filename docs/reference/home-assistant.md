@@ -1,10 +1,10 @@
 # Home Assistant
 
-This document gives the naming rules for the Home Assistant devices and tells you how to change a name with `hass-cli`. The host, the container and the deploy steps are in [Arpigesh](../sites/arpigesh.md#home-assistant).
+Use these naming rules when renaming devices with `hass-cli`. For deployment, see the [site guide](../sites/arpigesh.md#home-assistant).
 
 ## Naming rules
 
-Apple Home, through Homebridge, is the main control. Home Assistant uses the same names.
+For accessories shared with Apple Home, use the same names in Home Assistant.
 
 1. The device name is the accessory name in Apple Home, with the room: `<Room> Floor Lamp`.
 2. The area is the Apple Home room: `<Room>`.
@@ -18,13 +18,14 @@ Home Assistant does not apply rule 3 itself. When the device name has the room a
 
 ## Change a name with hass-cli
 
-`hass-cli` reads the token from `HASS_TOKEN`. Name the 1Password reference in the command, so the approval prompt shows the secret, the tool and the host.
+Set `HASS_URL` to the server URL and `HASS_TOKEN_REF` to the 1Password reference from your private operator configuration. `op run` supplies the resolved `HASS_TOKEN` to `hass-cli`.
 
 ```sh
-HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- uvx --from homeassistant-cli==1.0.1 hass-cli -s http://home.mrugesh.net:8123 device list
+HASS_TOKEN="${HASS_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- \
+  uvx --from homeassistant-cli==1.0.1 hass-cli -s "${HASS_URL:?}" device list
 ```
 
-Use these commands after the `hass-cli -s http://home.mrugesh.net:8123` part:
+Replace `device list` with one of these commands:
 
 | Task | Command |
 |------|---------|
@@ -54,6 +55,6 @@ The repository is public. These Home Assistant and Homebridge values identify a 
 - the list of rooms and the devices in each room, including screenshots and command output
 - Home Assistant or Homebridge state, configuration, dashboard exports and backups, even encrypted ones
 
-Use the naming rules, placeholders such as `light.<room>_floor_lamp` and a private IP address instead. Keep live values and exports on the private host or Mac, outside the checkout. Do not paste them into agent chats or logs.
+Use placeholders such as `light.<room>_floor_lamp` and `<host>` instead. Keep live values and exports outside the checkout. Do not paste them into agent chats or logs.
 
 `.gitleaks.toml` catches common identifier and export formats, not every serial number, room name or device list. Review the diff by hand before committing. See [Public repository](secrets.md#public-repository).

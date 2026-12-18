@@ -217,6 +217,9 @@ export function lightControls(controls) {
     },
 
     room(panel, heading) {
+      // A live room can include lights whose capabilities haven't arrived yet.
+      // Membership is fixed by the roster; eligibility is checked on every render.
+      const member = controls.member ?? controls.capabilities;
       const header = element('div', 'light-header');
       let selected, lights, turnOn;
 
@@ -241,7 +244,7 @@ export function lightControls(controls) {
               break;
             }
 
-            if (controls.capabilities(device)) lights.push(device);
+            if (member(device)) lights.push(device);
           }
         }
 

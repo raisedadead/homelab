@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
+    io::{AsyncRead, AsyncWrite},
     net::UnixStream,
     sync::watch::Sender,
     time::{Instant, sleep, sleep_until, timeout},
@@ -67,8 +68,8 @@ pub fn validate_token() -> Result<()> {
     read_token(Path::new(TOKEN)).map(drop)
 }
 
-struct Connection {
-    socket: WebSocketStream<UnixStream>,
+pub(crate) struct Connection<S> {
+    socket: WebSocketStream<S>,
     deadline: Instant,
     pending: Option<[u8; 8]>,
 }
@@ -82,13 +83,26 @@ struct Reply<T> {
     result: Option<T>,
 }
 
-impl Connection {
-    async fn open() -> Result<Self> {
-        let stream = UnixStream::connect("/run/display-ha/ha.sock").await?;
+impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
+    pub(crate) async fn open(stream: impl Future<Output = std::io::Result<S>>) -> Result<Self> {
+        let token = tokio::task::spawn_blocking(|| read_token(Path::new(TOKEN))).await??;
+        let mut connection = timeout(Duration::from_secs(3), async {
+            Self::handshake(stream.await?).await
+        })
+        .await??;
+        connection.expect_auth("auth_required").await?;
+        let auth = json!({"type": "auth", "access_token": token}).to_string();
+        drop(token);
+        connection.send(Message::text(auth)).await?;
+        connection.expect_auth("auth_ok").await?;
+        Ok(connection)
+    }
+
+    async fn handshake(stream: S) -> Result<Self> {
         let config = WebSocketConfig::default()
             .max_message_size(Some(4 << 20))
             .max_frame_size(Some(4 << 20));
-        // This URI supplies only the request target and Host on the already connected relay.
+        // Only the request target and Host: the caller has already fixed the transport.
         let (socket, _) =
             client_async_with_config("ws://127.0.0.1:8123/api/websocket", stream, Some(config))
                 .await?;
@@ -99,12 +113,12 @@ impl Connection {
         })
     }
 
-    async fn send(&mut self, message: Message) -> Result<()> {
+    pub(crate) async fn send(&mut self, message: Message) -> Result<()> {
         timeout(PING_TIMEOUT, self.socket.send(message)).await??;
         Ok(())
     }
 
-    async fn receive<T: DeserializeOwned>(&mut self) -> Result<T> {
+    pub(crate) async fn receive<T: DeserializeOwned>(&mut self) -> Result<T> {
         loop {
             // Only the matching pong proves liveness, even on a busy subscription.
             let frame = tokio::select! {
@@ -142,7 +156,10 @@ impl Connection {
         Ok(())
     }
 
-    async fn request<T: DeserializeOwned>(&mut self, request: Value) -> Result<Option<T>> {
+    pub(crate) async fn request<T: DeserializeOwned>(
+        &mut self,
+        request: Value,
+    ) -> Result<Option<T>> {
         self.send(Message::text(request.to_string())).await?;
         let reply: Reply<T> = timeout(REPLY_TIMEOUT, self.receive()).await??;
         ensure!(
@@ -334,6 +351,12 @@ impl Light {
     }
 }
 
+pub(crate) fn light_reading(snapshot: &Value) -> Result<Value> {
+    let mut light = Light::default();
+    light.patch(Some(snapshot), None)?;
+    Ok(serde_json::to_value(light.reading())?)
+}
+
 #[derive(Serialize)]
 struct Record<'a> {
     id: &'a str,
@@ -422,13 +445,7 @@ async fn session(
     bindings: &HashMap<String, String>,
     tx: &Sender<String>,
 ) -> Result<()> {
-    let token = tokio::task::spawn_blocking(|| read_token(Path::new(TOKEN))).await??;
-    let mut connection = timeout(Duration::from_secs(3), Connection::open()).await??;
-    connection.expect_auth("auth_required").await?;
-    let auth = json!({"type": "auth", "access_token": token}).to_string();
-    drop(token);
-    connection.send(Message::text(auth)).await?;
-    connection.expect_auth("auth_ok").await?;
+    let mut connection = Connection::open(UnixStream::connect("/run/display-ha/ha.sock")).await?;
     let mut projection = Projection::new(ids, connection.subscribe(ids, bindings).await?);
     loop {
         let next = connection.receive::<Value>();

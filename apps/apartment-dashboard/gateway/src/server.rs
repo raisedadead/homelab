@@ -38,6 +38,27 @@ const SECOND: Duration = Duration::from_secs(1);
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
+#[derive(Default)]
+pub(super) struct RateLimit(Mutex<VecDeque<Instant>>);
+
+impl RateLimit {
+    pub(super) fn admit(&self, limit: usize, window: Duration) -> Result<(), StatusCode> {
+        let mut attempts = self.0.lock().map_err(|_| UNAVAILABLE)?;
+        let now = Instant::now();
+        while attempts
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= window)
+        {
+            attempts.pop_front();
+        }
+        if attempts.len() >= limit {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        attempts.push_back(now);
+        Ok(())
+    }
+}
+
 struct Clock {
     wall: SystemTime,
     monotonic: Instant,
@@ -158,14 +179,15 @@ pub async fn serve(origin: &str, revision: &str) -> Result<()> {
         roster: package.roster.into(),
         plan: package.plan.into(),
         access: Arc::new(access),
-        attempts: Mutex::default(),
+        attempts: RateLimit::default(),
         streams: Arc::new(Semaphore::new(16)),
         frames,
     });
     let worker = tokio::spawn(feed::watch(package.ids, package.bindings, tx));
+    let state = gateway.clone();
     tokio::select! {
         _ = worker => bail!("subscription stopped"),
-        _ = listen(listener, gateway.clone()) => bail!("listener stopped"),
+        _ = listen(listener, move |request| state.clone().respond(request)) => bail!("listener stopped"),
         _ = terminate.recv() => Ok(()),
         result = async {
             loop {
@@ -186,22 +208,26 @@ struct Gateway {
     roster: Bytes,
     plan: Bytes,
     access: Arc<Access>,
-    attempts: Mutex<VecDeque<Instant>>,
+    attempts: RateLimit,
     streams: Arc<Semaphore>,
     frames: watch::Receiver<String>,
 }
 
-// Use Axum's Unix listener with Hyper's HTTP/1 driver so the initial header read,
-// not just the handler future, is bounded. One request per connection or upgrade.
-async fn listen(mut listener: UnixListener, gateway: Arc<Gateway>) {
+// Bound the initial header read on both transports, not just the handler future.
+// One request per connection or upgrade.
+pub(super) async fn listen<L, F, Fut>(mut listener: L, respond: F)
+where
+    L: Listener,
+    F: Fn(Request<Incoming>) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = Result<Response, Infallible>> + Send + 'static,
+{
     let capacity = Arc::new(Semaphore::new(64));
     loop {
         let permit = capacity.clone().acquire_owned().await.unwrap();
         let (socket, _) = Listener::accept(&mut listener).await;
-        let state = gateway.clone();
+        let service = service_fn(respond.clone());
         tokio::spawn(async move {
             let _permit = permit;
-            let service = service_fn(move |request| state.clone().respond(request));
             let connection = http1::Builder::new()
                 .keep_alive(false)
                 .max_buf_size(16384)
@@ -242,7 +268,7 @@ fn session(headers: &HeaderMap) -> Option<&str> {
     found
 }
 
-fn valid_request(request: &Parts, host: &str, origin: &str) -> bool {
+pub(super) fn valid_request(request: &Parts, host: &str, origin: &str) -> bool {
     let h = &request.headers;
     request.method == Method::GET
         && request.version == Version::HTTP_11
@@ -254,6 +280,45 @@ fn valid_request(request: &Parts, host: &str, origin: &str) -> bool {
         && (!h.contains_key("content-length") || single(h, "content-length") == Some("0"))
 }
 
+pub(super) fn valid_upgrade(headers: &HeaderMap, origin: &str) -> bool {
+    single(headers, "upgrade") == Some("websocket")
+        && single(headers, "origin") == Some(origin)
+        && single(headers, "sec-websocket-version") == Some("13")
+        && single(headers, "connection").is_some_and(|s| s.eq_ignore_ascii_case("upgrade"))
+        && single(headers, "sec-websocket-key").is_some_and(|key| {
+            key.len() == 24 && STANDARD.decode_slice(key, &mut [0; 18]) == Ok(16)
+        })
+}
+
+pub(super) fn protect(response: &mut Response, default_policy: &HeaderValue) {
+    let headers = response.headers_mut();
+    for (key, value) in [
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-resource-policy", "same-origin"),
+        ("x-content-type-options", "nosniff"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+    ] {
+        headers.insert(key, HeaderValue::from_static(value));
+    }
+    if !headers.contains_key("content-security-policy") {
+        headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+        headers.insert("content-security-policy", default_policy.clone());
+    }
+}
+
+pub(super) async fn identified(access: &Arc<Access>, secret: &Arc<str>) -> bool {
+    let access = access.clone();
+    let secret = secret.clone();
+    matches!(
+        spawn_blocking(move || access.identify(&secret)).await,
+        Ok(Ok(Some(_)))
+    )
+}
+
 impl Gateway {
     async fn respond(self: Arc<Self>, request: Request<Incoming>) -> Result<Response, Infallible> {
         let (mut parts, _) = request.into_parts();
@@ -261,29 +326,15 @@ impl Gateway {
             .route(&mut parts)
             .await
             .unwrap_or_else(IntoResponse::into_response);
-        let headers = response.headers_mut();
-        for (key, value) in [
-            ("cache-control", "no-store"),
-            ("referrer-policy", "no-referrer"),
-            ("cross-origin-resource-policy", "same-origin"),
-            ("x-content-type-options", "nosniff"),
-            (
-                "permissions-policy",
-                "camera=(), microphone=(), geolocation=()",
-            ),
-        ] {
-            headers.insert(key, HeaderValue::from_static(value));
-        }
-        if !headers.contains_key("content-security-policy") {
-            headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
-            let policy = if parts.uri.path() == "/plan.svg" {
-                HeaderValue::from_static(
+        if parts.uri.path() == "/plan.svg" {
+            protect(
+                &mut response,
+                &HeaderValue::from_static(
                     "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-                )
-            } else {
-                self.csp.clone()
-            };
-            headers.insert("content-security-policy", policy);
+                ),
+            );
+        } else {
+            protect(&mut response, &self.csp);
         }
         Ok(response)
     }
@@ -298,15 +349,7 @@ impl Gateway {
         let headers = &request.headers;
         let path = request.uri.path_and_query().ok_or(DENIED)?.as_str();
         if headers.contains_key("upgrade") || path == "/v1" {
-            if path != "/v1"
-                || single(headers, "upgrade") != Some("websocket")
-                || single(headers, "origin") != Some(self.origin.as_str())
-                || single(headers, "sec-websocket-version") != Some("13")
-                || !single(headers, "connection").is_some_and(|s| s.eq_ignore_ascii_case("upgrade"))
-                || !single(headers, "sec-websocket-key").is_some_and(|key| {
-                    key.len() == 24 && STANDARD.decode_slice(key, &mut [0; 18]) == Ok(16)
-                })
-            {
+            if path != "/v1" || !valid_upgrade(headers, &self.origin) {
                 return Err(DENIED);
             }
             let secret: Arc<str> = session(headers).ok_or(DENIED)?.into();
@@ -365,12 +408,7 @@ impl Gateway {
     }
 
     async fn authenticated(&self, secret: &Arc<str>) -> bool {
-        let access = self.access.clone();
-        let secret = secret.clone();
-        matches!(
-            spawn_blocking(move || access.identify(&secret)).await,
-            Ok(Ok(Some(_)))
-        ) && self.clock.stable()
+        identified(&self.access, secret).await && self.clock.stable()
     }
 
     async fn enroll(&self, headers: &HeaderMap) -> Result<Response, StatusCode> {
@@ -380,20 +418,7 @@ impl Gateway {
         if single(headers, "sec-fetch-site") != Some("same-origin") || !token(code, 22) {
             return Err(DENIED);
         }
-        {
-            let mut attempts = self.attempts.lock().map_err(|_| UNAVAILABLE)?;
-            let now = Instant::now();
-            while attempts
-                .front()
-                .is_some_and(|t| now.duration_since(*t) >= 60 * SECOND)
-            {
-                attempts.pop_front();
-            }
-            if attempts.len() >= 10 {
-                return Err(StatusCode::TOO_MANY_REQUESTS);
-            }
-            attempts.push_back(now);
-        }
+        self.attempts.admit(10, 60 * SECOND)?;
         let access = self.access.clone();
         let code = code.to_owned();
         let (secret, max_age) = spawn_blocking(move || access.redeem(&code))

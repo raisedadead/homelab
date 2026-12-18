@@ -22,7 +22,7 @@ fn digest(data: &[u8]) -> String {
     crate::hex(&Sha256::digest(data))
 }
 
-fn valid_digest(value: &str) -> bool {
+pub(crate) fn valid_digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -52,7 +52,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 // Serde structs reject duplicate named fields, but also accept positional arrays.
 // Require a map at every object boundary, including nested array elements.
 #[derive(Default, Serialize)]
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
@@ -265,7 +265,7 @@ fn normalized(x: f64, y: f64) -> bool {
     (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y)
 }
 
-fn label(name: &str) -> bool {
+pub(crate) fn label(name: &str) -> bool {
     // Debug escaping marks non-printing Unicode, plus these three printable delimiters.
     !name.trim().is_empty()
         && name.chars().count() <= 256

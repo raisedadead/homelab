@@ -1,14 +1,15 @@
 # Home display
 
-Home Assistant serves the live dashboard on the Pi. The frame runs a separate offline launcher. See [how the home display works](../architecture.md#home-display-how-it-works) for the architecture diagram.
+**Office, laptop only:** follow the [Office guide](../../apps/apartment-dashboard/README.md#office-on-a-mac) for private setup, Pi installation, pairing, acceptance and withdrawal. The [release procedure](#release-the-lan-gateway) is shared; the read-only deployment below is not.
 
-For the **read-only apartment display**, use the [permanent installation](#install-the-permanent-display). It serves the same light readings directly and inside Home Assistant. It does not replace the editable **Home** dashboard. The [3D room prototype](../../apps/apartment-dashboard/README.md) uses simulated devices.
+The editable [Home Assistant dashboard](#work-from-the-mac) remains the fallback. The [Mac monitor](#read-only-mac-monitor) and [Frameo launcher](#frameo) are separate tools. See [how the home display works](../architecture.md#home-display-how-it-works).
 
 ## What owns each change?
 
 | Change | Where to make it | What keeps it |
 |---|---|---|
-| Containers and Home Assistant `configuration.yaml` | Ansible roles in `ansible/roles/apps/` | Git and the next play |
+| Office service | [Operator-managed Compose on the Pi](../../apps/apartment-dashboard/README.md#install-office-on-the-pi) | Reviewed image and Compose file; private inputs and persistent state on the Pi |
+| Home Assistant and Homebridge containers, HA `configuration.yaml` | Ansible roles in `ansible/roles/apps/` | Git and the next play |
 | Home Assistant cards, areas, names and integrations | Home Assistant UI or its API | The mounted config directory and encrypted snapshots |
 | Apartment display labels, icons, order and pins | [Private Mac editor](../../apps/apartment-dashboard/README.md#edit-a-private-display) | Encrypted source and preferences; publish a new private revision |
 | Homebridge settings, plugins and pairings | Homebridge UI; Ansible seeds a missing config | The mounted Homebridge directory and encrypted snapshots |
@@ -19,14 +20,14 @@ Don't put the same dashboard under OpenTofu or YAML management. Applying it woul
 
 ## If a name stops working
 
-Use [Home](http://home.mrugesh.net:8123/home-dash/now) for the existing Home Assistant dashboard. Keep hostnames in bookmarks and app settings. **Reserved IPs are recovery addresses**, not a second set of everyday URLs.
+Keep hostnames in bookmarks and app settings. **Reserved IPs are for recovery only.**
 
-1. On home Wi-Fi, confirm the Pi still has its [reserved address](../sites/arpigesh.md#network). If the address belongs to another device or you cannot confirm it, stop.
-2. If DNS is down, use `ssh -o StrictHostKeyChecking=yes mrugesh@192.168.1.200` with the previously verified Pi host key. Stop on a missing or changed key. Do not delete the old key to get past a warning.
-3. For an HTTPS service, keep its hostname so the certificate and site selection still work. After the service is deployed, set `name` to its approved hostname and run this one-off check from the Mac:
+1. Verify the Pi’s reserved address and identity independently. Set `PI_IP` to that address and `PI_USER` to the authorized SSH user. Stop if uncertain.
+2. If DNS is down, use `ssh -o StrictHostKeyChecking=yes "${PI_USER:?}@${PI_IP:?}"` with a previously verified host key. Never bypass a missing or changed key.
+3. For an HTTPS service, keep its hostname so the certificate and site selection still work. Set `name` to its approved hostname and run this one-off check from the Mac:
 
    ```sh
-   curl --noproxy '*' --resolve "${name:?set the service hostname}:443:192.168.1.200" \
+   curl --noproxy '*' --resolve "${name:?set the service hostname}:443:${PI_IP:?}" \
      --connect-timeout 5 --max-time 10 --silent --show-error \
      --output /dev/null --write-out 'HTTP %{http_code}\n' "https://${name}/"
    ```
@@ -38,19 +39,21 @@ The frame is a client, not the dashboard server. For approved maintenance, read 
 
 ## Work from the Mac
 
-Use the repository root, on the home LAN. Install `uv`, `jq`, `age`, the 1Password CLI and Android platform tools. Check the SSH host key for `mrugesh@192.168.1.200` against the Pi before first use. The dashboard CLI uses the Home Assistant WebSocket API over SSH, not a token over Wi-Fi. No extra MCP server is required.
+For the native Home Assistant dashboard, use the repository root on the LAN. Install `uv`, `jq`, `age` and the 1Password CLI. Verify the scripts’ configured SSH target and host key before use. Set `OP_ACCOUNT` to the approved account and `HA_TOKEN_REF` to a 1Password secret reference, never a token. The dashboard CLI uses the Home Assistant WebSocket API over SSH.
 
-1. Before a change, take a [snapshot](#encrypted-snapshots). Avoid simultaneous UI and agent edits.
+1. Before a change, take a [snapshot](#encrypted-snapshots). Avoid simultaneous UI and CLI edits.
 2. Create **Home** once. This leaves the default Overview alone. Running `seed` again keeps the saved dashboard, including UI edits.
 
    ```sh
-   HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- scripts/home-dashboard seed
+   HASS_TOKEN="${HA_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- scripts/home-dashboard seed
    ```
 
-3. Open [Home](http://home.mrugesh.net:8123/home-dash/now). The initial view uses a clock, Met weather, speaker status and assigned lights grouped by area. It skips hidden and disabled entities. Tap a light tile or its icon to switch it. Speakers and weather are informational. Use the pencil to move or edit cards and **Save**. New devices do not automatically add cards.
+3. Open **Home** in Home Assistant. The initial view groups lights by area and skips hidden and disabled entities. Tap a light tile or its icon to switch it. Speakers and weather are informational. Use the pencil to edit cards and **Save**. New devices do not automatically add cards.
 4. After saving, take another snapshot. A normal Ansible run does not restore old dashboard or Homebridge settings.
 
-### Agent edits
+<a id="agent-edits"></a>
+
+### CLI edits
 
 Use the same `HASS_TOKEN=… op run … -- scripts/home-dashboard` command above, replacing `seed` with one of these arguments:
 
@@ -68,17 +71,18 @@ Keep private values out of jq arguments, shell history, logs, terminal transcrip
 
 ## Read-only Mac monitor
 
-Use this to check the illustrated dashboard against live lights and speakers. It does not change Home Assistant, Homebridge, Apple Home or the frame. The monitor needs Bun, a [built dashboard](../../apps/apartment-dashboard/README.md) and your existing private `illustration.json` in an encrypted directory outside the checkout (mode `0700`).
+For live readings without controls, use Bun, a [built dashboard](../../apps/apartment-dashboard/README.md#run-on-macos) and the [Mac settings](#work-from-the-mac). Set `PI_HOST` to the verified SSH target and `work` to the encrypted directory containing `illustration.json` outside the checkout (mode `0700`).
 
 ```sh
 cd apps/apartment-dashboard
-work="$HOME/Library/Application Support/Apartment Dashboard"
-HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- .venv/bin/python -m scripts.monitor mrugesh@192.168.1.200 "$work"
+HASS_TOKEN="${HA_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- .venv/bin/python -m scripts.monitor "${PI_HOST:?}" "${work:?}"
 ```
 
 A temporary file opens in your browser. **Read only** means connected; **Offline · last known** means the readings may be stale. Restart the monitor after renaming or adding devices. Stop with Ctrl-C or let it expire after one hour. Close the tab afterwards. Never share the file.
 
 ## Frameo
+
+Install Android platform tools on the Mac. For the optional light preview, use the [Mac settings](#work-from-the-mac).
 
 1. Keep the frame powered and join the home Wi-Fi. [Frameo’s ADB instructions](https://support.frameo.com/hc/en-us/articles/6126183308434--How-to-Enable-ADB-on-Your-Frame) require opting into the beta program in **Settings → About**, then enabling **ADB Access**. Leave photo transfer off.
 2. Confirm the address on the frame under **Settings → Wi-Fi**. On models that advertise `_adb._tcp` on port 5555, use the following from the Mac. Do not commit the address, serial or ADB service name. Never connect to an unidentified device.
@@ -108,9 +112,9 @@ For the first installation only, create the signing identity with `scripts/home-
 
 Only after approval, replace `check-digest` with `sign`. This reads the same identity from 1Password and writes a new `out/frame-<unsigned-sha256>.apk` without replacing the recovery copy. Record the **signed** digest for installation review. Signing does not install the app.
 
-The installed launcher shows **Coming soon**. The 0.6 trial bundles a read-only display with fictional readings and no network permission. The top-right button returns to recovery. **Switch to Coming soon** keeps the native screen on subsequent launches; **Switch to offline display** reverses it. This is not an APK downgrade. **Open Frameo** opens the stock app once without changing the default.
+The offline display uses fictional readings and no network permission. The top-right button returns to recovery. **Switch to Coming soon** keeps the native screen on subsequent launches; **Switch to offline display** reverses it. **Open Frameo** opens the stock app once without changing the default.
 
-In launcher builds from 0.5, **Brightness** adjusts the screen independently of the lights. The slider and **Use system brightness** are saved on the frame. **Auto** dims from 22:00 to 07:00 by default and blanks the screen after 90 seconds of inactivity during those hours. Adjust the times or turn quiet hours off locally. **Normal** and **Dim** override the schedule until you select **Auto** again. **Sleep** shows black at minimum brightness; it does not power off the LCD. Tap once to wake dimly, then use **Recovery** for the original menu.
+**Brightness** adjusts the screen independently of the lights. Settings are saved on the frame. **Auto** dims during quiet hours and blanks the screen after 90 seconds of inactivity. **Normal** and **Dim** override the schedule until you select **Auto** again. **Sleep** shows black at minimum brightness; it does not power off the LCD. Tap once to wake dimly, then use **Recovery** for the original menu.
 
 Before changing Home, check **Open Frameo** and **Home app**. Leave Frameo enabled. Choose **Allow Home selection** and confirm, then tap **Home app → Home display**. Android may clear the old default as soon as the new option appears. Finish the selection before powering down.
 
@@ -129,7 +133,7 @@ scripts/home-frame home
 Use this only on trusted Wi-Fi. Legacy ADB on port 5555 is authenticated but **not encrypted**. It carries household status, not Home Assistant credentials. Do not forward the port through a router. The frame needs the built-in Chromium WebView Shell. Install Google Chrome on the Mac. With the same `ANDROID_SERIAL` set, run:
 
 ```sh
-HASS_TOKEN=op://1P-CLI-AND-API/Homelab-HomeAssistant-Token/credential op run --account my.1password.com -- scripts/home-preview
+HASS_TOKEN="${HA_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- scripts/home-preview
 ```
 
 This preview does not start at boot. The Mac sends an image of the saved dashboard every ten seconds. Anyone at the frame can switch available lights set to **Toggle** without confirmation. If a change isn't confirmed, check the light before trying again. Keep private cards off this view and don't sign in through WebView Shell.
@@ -144,20 +148,22 @@ On the Mac, run `scripts/home-snapshot init` **once**. It creates a new age iden
 file=$(scripts/home-snapshot snapshot) && scripts/home-snapshot verify "$file"
 ```
 
-The SSH stream goes directly into age. Only verified ciphertext is published under `~/Backups/homelab/`. Verification decrypts in memory, checks the archive and required state including Homebridge pairing data. The snapshot includes credentials. Keep it outside the checkout and retain access to the 1Password vault.
+The SSH stream goes directly into age. Verification decrypts in memory and checks the archive, including Homebridge pairing data. The snapshot includes credentials. Keep only verified ciphertext outside the checkout and retain access to the vault.
 
 These are on-demand live config copies, not a scheduled backup or a transaction across services. They exclude recorder history, logs, old backups and installed plugin dependencies. They do not cover Frameo photos, Apple Home automations or loss of the Mac. Keep normal recovery backups too.
 
 ## Install the permanent display
 
-**This is a deployment procedure, not a deployment record.** The Pi runs the gateway, HA relay and HTTPS proxy without the Mac. The Mac edits the layout and approves releases. Viewers cannot edit it or send commands. Frameo, the Mac monitor and the native Python viewer are not installation steps.
+**Optional read-only LAN gateway, not Office.** This procedure covers host staging, a relay, DNS, certificates and HTTPS with HA embedding. Viewers cannot edit the layout or send commands.
 
-1. **Require a new [gateway release](#release-the-lan-gateway).** Public `0.1.0` is standalone only: no framing, no persistent browser cookie. Do not select it for this installation. Require a successor built from the reviewed source with parent-origin and bounded cookie support, successful provenance and anonymous digest pull. Publication does not approve deployment.
+1. **Verify the [read-only release](#release-the-lan-gateway).** Require parent-origin and bounded cookie support for embedding, verified provenance and a successful anonymous digest pull. Publication does not approve deployment.
 2. **Review the two names and clients.** Use `display.<zone>` and `ha.<zone>` under the same `lan.<domain>`. This path assumes two separately approved [Cloudflare](../reference/cloudflare.md) **DNS-only** A records pointing to the Pi’s reserved LAN IPv4. No Cloudflare proxy, wildcard, AAAA, public listener, inbound challenge or port forwarding. Public DNS discloses the names and private address; public certificates also disclose names in transparency logs. Obtain approval for both disclosures. These plays do not create DNS records.
 3. **Check ordinary resolution** on each intended phone and laptop. Rebinding protection, encrypted DNS or VPN policy may block private answers. Stop on wrong answers or source addresses; don't bypass protections. Local DNS is deferred. Internet DNS and time are assumed; names may fail offline and a cold boot may wait for synchronization. Preserve the existing SSH name, direct HA admin route and [recovery path](#if-a-name-stops-working).
 4. **Before live changes**, approve the exact target and scope, verify the SSH host key and a fresh [encrypted snapshot](#encrypted-snapshots). Back up the display inputs, selections, issuer state and viewer state separately on encrypted storage. Require Docker with Compose on ARM64, enabled boot services, synchronized `systemd-timesyncd` and HA Container reachable on `127.0.0.1:8123`. Verify a dedicated local-only `system-read-only` account; ordinary non-admin access is not read-only. Never reuse an admin token. Only the gateway needs the feed token at runtime.
 
 ### Select and apply each stage
+
+**Read-only LAN deployment only.** Office does not use these plays.
 
 [Build the private layout](../../apps/apartment-dashboard/README.md#edit-a-private-display), then [select the release](#select-a-build). Keep separate owner-only YAML files on encrypted storage outside Git. Use absolute paths, directories `0700`, files `0600`, no links. Never put credentials, codes or household details in arguments, output or transcripts.
 
@@ -193,7 +199,27 @@ At boot, tmpfiles prepares `/run/lan` and systemd listens on the [HA socket](../
 Set `display_certs` to a mapping with `zone: lan.<domain>` matching the selection. Require host Python 3.11+ with `cryptography`, OpenSSL, Docker, root-owned `/var/lib/display-issuer` (`0700`) and one of these **existing** issuance arrangements:
 
 - **External renewal:** the approved issuer maintains separate full chains `<fqdn>.crt` and matching unencrypted `<fqdn>.key` for both names in `/var/lib/display-issuer/certificates/`. Use root-only directories `0700` and files `0600`. The display timer checks and installs results; it cannot renew external inputs.
-- **Delegated DNS-01:** add `display_certs.lego` with `email` (existing lowercase account address) and `lego_sha256` (reviewed binary digest). Require `/usr/local/bin/lego` v4, existing production Let's Encrypt account and key under `/var/lib/display-issuer/accounts/`, and separate `_acme-challenge` CNAMEs to distinct deSEC validation targets. Use a default-deny token limited to those exact TXT records in `/etc/display-issuer/desec-token` (root `0600`, parent `0700`). The service can issue missing leaves and renew existing ones. No Cloudflare zone token, issuer secrets in containers or new account. Stop if this scope isn't available.
+- **Delegated DNS-01:** proceed only with an approved, already established, dedicated deSEC validation zone. Verify deSEC’s authoritative NS records and a working DNSSEC chain of trust ([terms §4](https://desec.io/terms/)). Signup alone is insufficient; [new `dedyn.io` registrations are suspended](https://desec.io/faq/#dyndns-deleted). Stop if no eligible zone is available. Set `display_certs.lego.email` to the registered lowercase address and `display_certs.lego.lego_sha256` to the binary digest below.
+
+  1. Verify the immutable [lego v5.10.3 Linux ARM64 release](https://github.com/go-acme/lego/releases/tag/v5.10.3), SLSA provenance and archive checksum. Install `/usr/local/bin/lego` as root (`0755`); verify the **extracted binary** SHA-256 `41c64e9b444072428a1bf39575262116708fcd65408ea4f67c995875f805262b` before use.
+  2. Check public authority, CAA and record conflicts first. Delegate only `_acme-challenge.display.<zone>` and `_acme-challenge.ha.<zone>` by DNS-only CNAME to two separate, unused sibling labels in a dedicated deSEC zone. Verify both public chains and empty TXT targets. These delegations also permit wildcard validation beneath each host; review that risk before proceeding.
+  3. On a dedicated deSEC account, verify a [default-deny token policy](https://desec.readthedocs.io/en/latest/auth/tokens.html) with exactly two write exceptions, one per target (exact zone, subname and `TXT`). Disable domain creation/deletion and token management. Stop if broader rights are required. Deliver only this token over the verified SSH channel via stdin, never arguments or logs, to root-only `/etc/display-issuer/desec-token` (`0600`, parent `0700`). No parent-zone credentials on the Pi or issuer secrets in containers.
+  4. **Fresh state only:** after separate approval to register and explicit acceptance of the current Let's Encrypt terms, run [account registration](https://github.com/go-acme/lego/blob/v5.10.3/cmd/cmd_accounts_register.go) once as root with the approved lowercase address in `email`. No DNS token or certificate order is needed.
+
+     ```sh
+     umask 077
+     env -i PATH=/usr/bin:/bin /usr/local/bin/lego accounts register \
+       --path /var/lib/display-issuer --email "${email:?}" \
+       --server https://acme-v02.api.letsencrypt.org/directory --accept-tos
+     ```
+
+  5. Under `/var/lib/display-issuer/accounts/acme-v02.api.letsencrypt.org/<email>/`, require [account.json and its nonempty sibling `<email>.key`](https://github.com/go-acme/lego/blob/v5.10.3/cmd/internal/storage/storage_accounts.go), root-only (`0700` directories, `0600` files), no links. Manually confirm `origin` is `command` for this bootstrap; the installer does not check it. Verify `id` and `email` match the address, `server` matches the directory above, `registration.status` is `valid` and `registration.accountURL` identifies the production account. Stop on unexpected state.
+
+  6. Require a nonempty account `keyType`. If `certificates/` exists, require root-only `0700` and, per name, either no files or the complete `<fqdn>.crt`, `.key` and `.json` set (optional `.issuer.crt`), all root-only `0600`. Preserve the whole set for rollback.
+
+  Keep the service the sole TXT writer. It uses [`DESEC_TOKEN_FILE`](https://github.com/go-acme/lego/blob/v5.10.3/providers/dns/desec/desec.go) and noninteractive `lego run` per exact name, with `--force-cert-domains` to exclude old SANs and `--no-random-sleep` because the timer staggers runs. No registration, terms acceptance, wildcard or combined order. [Renewal](https://github.com/go-acme/lego/blob/v5.10.3/cmd/cmd_run_renew.go) follows CA guidance (ARI), otherwise roughly one-third lifetime remaining (half for certificates up to ten days). After each challenge, independently check both authoritative TXT targets are empty. Success does not prove cleanup: [lego only warns on removal failure](https://github.com/go-acme/lego/blob/v5.10.3/challenge/resolver/prober.go#L232-L244).
+
+  To retire delegation under approval, stop the timer, let any active challenge finish, revoke the token and remove both challenge CNAMEs before releasing the validation zone. Retain account and certificate state for recovery.
 
 Apply the certificate plan **before** starting Caddy. The [installer](../../ansible/roles/services/display_certs/files/certificates.py) checks each exact name, key, chain and expiry, switches both together and reloads Caddy only if running. Caddy reads the deployed pair under `/var/lib/display/certs/`, not the issuer directory. Check the initial `display-certs.service` result and `display-certs.timer` schedule. Monitor twice-daily runs and served expiry for both names; failed issuance or seven days or less remaining needs immediate attention.
 
@@ -209,6 +235,8 @@ On reload failure the installer attempts to restore the previous pair and reload
 **Undo in reverse order.** Remove only the added Webpage in the UI. Plan and approve `edge_operation: withdraw` against the exact current policy before replacing it or restoring retained edge inputs. This closes the proxy, not the gateway, HA or certificate timer. Restore prior HA settings through the same restart and confirmation process. For a full shutdown, separately stop and disable the renewal timer, revoke viewers and follow [gateway withdrawal](#withdraw-a-first-installation-offline) where eligible. Only after edge and gateway removal, disable and stop `display-ha.socket`, stop `display-ha.service`, remove only the reviewed display units and `/etc/tmpfiles.d/display-lan.conf`, then reload systemd. Retain data; DNS, credentials and issuer retirement require separate review.
 
 ## Release the LAN gateway
+
+**Shared publication steps only.** The workflow automatically runs offline fixtures. Obtain fresh approval for these checks and the public release before dispatch; never skip safeguards. For Office, after verifying anonymous access, return to [private setup](../../apps/apartment-dashboard/README.md#prepare-a-future-office-installation). Build selection, switching and withdrawal below apply only to the read-only LAN deployment.
 
 The **image is public; the dashboard stays private**. The `scratch` image runs a single static Rust binary as a non-root user. Keep household data, artwork, runtime settings, tokens and GitHub credentials out of the build context, layers, logs and artifacts. Normal CI never publishes. A release does not deploy anything.
 
@@ -234,6 +262,8 @@ For each release, with approval, use a disposable Docker host with no cached cop
 
 ### Select a build
 
+**Read-only LAN gateway only.** Office uses [its own Compose file and recovery steps](../../apps/apartment-dashboard/README.md#install-office-on-the-pi).
+
 Copy the run summary's `gateway_build` mapping into a private selection file on encrypted storage outside Git. It has exactly two fields:
 
 - `image`: `ghcr.io/raisedadead/apartment-gateway@sha256:` followed by the 64 lowercase hex digits of the **manifest** digest, not a local image ID.
@@ -249,7 +279,7 @@ Add these fields alongside `gateway_build`:
 | `gateway_revision` | Full `revision` from the verified private lights-only package, not the image digest |
 | `gateway_timesync_uid` | Verified numeric `systemd-timesync` owner of `/run/systemd/timesync/synchronized` on this host; neither root nor UID 10001 |
 
-Use lowercase DNS names, no port, trailing slash, path or wildcard. Only the exact distinct HTTPS sibling can frame the paired page. Never set the parent on `0.1.0`. Retain both selections including their parent policy and Compose hashes, images and private revisions.
+Use lowercase DNS names, no port, trailing slash, path or wildcard. Only the exact distinct HTTPS sibling can frame the paired page. Never set a parent for a standalone-only release. Retain both selections including their parent policy and Compose hashes, images and private revisions.
 
 ### Plan, switch or recover
 
@@ -284,14 +314,14 @@ Withdrawal needs no GitHub, pull or live feed. Retain viewer state, private revi
 
 ## Restore a snapshot
 
-Use a trusted, verified snapshot. This procedure stages the data separately; it does not overwrite a running installation. Set `file` to the encrypted archive on the Mac. With `scripts/home-snapshot verify "$file"` successful, run:
+Stage the data separately; never overwrite a running installation. Set `file` to the encrypted archive, `PI_HOST` to the verified replacement SSH target, `OP_ACCOUNT` to the approved account and `AGE_KEY_REF` to the secret reference for the original age identity. After `scripts/home-snapshot verify "${file:?}"` succeeds, run:
 
 ```sh
 set -o pipefail
-op read --account my.1password.com op://1P-CLI-AND-API/Homelab-Home-Snapshot-Age/password |
+op read --account "${OP_ACCOUNT:?}" "${AGE_KEY_REF:?}" |
   age -d -i - "$file" |
-  ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes mrugesh@192.168.1.200 \
+  ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes "${PI_HOST:?}" \
     'umask 077 && mkdir "$HOME/home-restore" && sudo -n tar -xzpf - --numeric-owner -C "$HOME/home-restore" 2>/dev/null'
 ```
 
-If the pipeline fails, do not use the staged files. On the replacement host, keep both containers stopped. Keep the old directories for rollback, replace `~/homeassistant/` and `~/homebridge/homebridge/` with the corresponding staged directories preserving permissions, and restore plugin dependencies from the saved package manifest. Never run two copies with the same HomeKit identity. Follow [bootstrap](bootstrap.md#deploy-the-apps) without a config replacement. Check the dashboard revision, UI settings and pairings before retiring the old copy.
+If the pipeline fails, do not use the staged files. On the replacement host, keep both containers stopped. Keep the old directories for rollback, replace the Home Assistant and Homebridge config mounts with the corresponding staged directories preserving permissions, and restore plugin dependencies from the saved package manifest. Never run two copies with the same HomeKit identity. Follow [bootstrap](bootstrap.md#deploy-the-apps) without a config replacement. Check the dashboard revision, UI settings and pairings before retiring the old copy.

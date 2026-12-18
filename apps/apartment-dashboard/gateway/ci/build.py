@@ -16,11 +16,14 @@ from scripts.display_image import build_release, local_docker, release_labels
 def stage_sources(destination: Path) -> None:
     """Scan and compile the same public inputs, outside the checkout."""
     destination.mkdir(mode=0o700)
-    modules = ('access', 'assets', 'feed', 'main', 'package', 'probe', 'server')
+    modules = ('access', 'assets', 'feed', 'main', 'office', 'office/home', 'office/scope',
+               'package', 'probe', 'server')
     for name in (
         'gateway/Cargo.toml', 'gateway/Cargo.lock', 'gateway/Dockerfile',
         *(f'gateway/src/{module}.rs' for module in modules),
         *FILES.values(), 'display/pair.html', 'display/pair.js',
+        'display/office.html', 'display/office.js', 'display/office.css',
+        'display/light-controls.js', 'display/light-controls.css',
     ):
         path = ROOT / name
         if not path.is_relative_to(ROOT) or path.resolve() != path or not path.is_file():

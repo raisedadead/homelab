@@ -1,12 +1,12 @@
 # homelab
 
-Infrastructure, applications and operator tools for my Raspberry Pi homelab. The [site guide](docs/sites/arpigesh.md) covers the hosts and services. Remote access uses Tailscale.
+Infrastructure, applications and operator tools for a Raspberry Pi homelab. The [site guide](docs/sites/arpigesh.md) covers hosts and services.
 
 ## Repository map
 
 | Path | Responsibility | Start here |
 | --- | --- | --- |
-| [apps/apartment-dashboard](apps/apartment-dashboard/) | Local 3D dashboard with simulated controls or a read-only monitor | [Build and preview](apps/apartment-dashboard/README.md) |
+| [apps/apartment-dashboard](apps/apartment-dashboard/) | Office lighting dashboard for the Pi and a paired laptop | [Office setup and use](apps/apartment-dashboard/README.md#office-on-a-mac) |
 | [apps/frame-launcher](apps/frame-launcher/) | Offline Android display and touch controls for maintenance | [Build locally](docs/runbooks/home-display.md#offline-launcher-trial) |
 | [scripts](scripts/) | Manage the live home dashboard, frame preview and encrypted snapshots | [Home display](docs/runbooks/home-display.md) |
 | [ansible](ansible/) | Provision hosts and run containers | [Bootstrap](docs/runbooks/bootstrap.md) |

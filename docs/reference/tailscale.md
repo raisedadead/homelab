@@ -6,9 +6,9 @@ This page tells you where the tailnet policy and DNS are managed, and how Tailsc
 
 OpenTofu manages the policy file and the DNS configuration of the tailnet in `terraform/tailscale`. Change them there. Do not change them in the admin console: the next apply overwrites a console change. The commands are in the [OpenTofu runbook](../runbooks/opentofu.md).
 
-- `policy.hujson.tftpl` holds the policy. Do not write a user email, the tailnet name or a `100.x` address in it: add a template variable that loads from 1Password.
-- `dns.tf` holds the nameservers, the split DNS, the search paths and MagicDNS. The two nameserver addresses are variables that load from the fields `dns_nameserver` and `split_dns_nameserver` of `Homelab-Tailscale-OAuth`.
-- The OAuth client in `Homelab-Tailscale-OAuth` has the scopes `policy_file`, `dns`, `devices:core:read` and `devices:posture_attributes`. Tailscale requires the two device scopes with `policy_file` ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)).
+- `policy.hujson.tftpl` holds the policy. Supply user emails, tailnet names and addresses through template variables loaded from 1Password.
+- `dns.tf` configures nameservers, split DNS, search paths and MagicDNS. Supply resolver addresses through the private stack inputs.
+- Grant the OAuth client `policy_file`, `dns`, `devices:core:read` and `devices:posture_attributes`. Tailscale requires the two device scopes with `policy_file` ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)).
 
 ## Serve
 
@@ -16,15 +16,13 @@ Tailscale Serve provides HTTPS access to services with valid Let's Encrypt certi
 
 ## Services
 
-No host uses Tailscale Serve now. Example for a service on port 8123:
+For a local HTTP service, set `BACKEND_PORT` to its listening port:
 
 ```bash
-sudo tailscale serve --https=443 http://localhost:8123
+sudo tailscale serve --https=443 "http://localhost:${BACKEND_PORT:?}"
 ```
 
-- **Backend**: `http://localhost:8123` (HTTP - no TLS)
-- **Frontend**: `https://<hostname>.<tailnet>.ts.net` (HTTPS via Tailscale)
-- **Home Assistant**: it trusts no proxy, so it answers 400 to Serve. Its HTTP settings are in the UI, under Settings > System > Network, not in `configuration.yaml`. Before you use Serve, set it there to accept forwarded headers from `127.0.0.1` and `::1` only. Do not trust the LAN or the Tailscale address ranges.
+Use the HTTPS URL printed by Serve. For Home Assistant, an untrusted reverse proxy can cause HTTP 400 responses. For a local proxy, accept forwarded headers only from the loopback addresses it uses (`127.0.0.1` or `::1`). Do not trust whole LAN or Tailscale address ranges.
 
 ## Backend Protocol Reference
 
@@ -40,12 +38,11 @@ sudo tailscale serve --https=443 http://localhost:8123
 # Check status
 tailscale serve status
 
-# Reset all serve config
-sudo tailscale serve reset
-
-# Run in background
-sudo tailscale serve --bg ...
+# Run the local HTTP example in the background
+sudo tailscale serve --bg --https=443 "http://localhost:${BACKEND_PORT:?}"
 ```
+
+`sudo tailscale serve reset` removes **all** Serve configuration on the node. Check the status first.
 
 ## Notes
 
