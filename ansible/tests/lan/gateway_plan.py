@@ -105,8 +105,12 @@ for path in (root / 'packages' / current['revision'], root / 'state', Path('/run
 token = root / 'token'
 token.touch(mode=0o400)
 os.chown(token, 10001, 10001)
-Path('/run/display-ha').mkdir()
-socket.socket(socket.AF_UNIX).bind('/run/display-ha/ha.sock')
+relay = Path('/run/display-ha/ha.sock')
+relay.parent.mkdir(mode=0o755)
+with socket.socket(socket.AF_UNIX) as sock:
+    sock.bind(str(relay))
+relay.chmod(0o600)
+os.chown(relay, 10001, 10001)
 clock = Path('/run/systemd/timesync')
 clock.mkdir(parents=True)
 marker = clock / 'synchronized'

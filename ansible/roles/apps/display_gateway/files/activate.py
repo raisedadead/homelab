@@ -66,6 +66,7 @@ def directory(path, *, owners, mode=None):
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid in owners and not info.st_mode & 0o022
             and (mode is None or stat.S_IMODE(info.st_mode) == mode), 'Unsafe gateway directory')
+    return info
 
 
 @contextmanager
@@ -206,8 +207,15 @@ class Docker:
         token = (ROOT / 'token').lstat()
         require(stat.S_ISREG(token.st_mode) and token.st_nlink == 1 and token.st_uid == 10001
                 and stat.S_IMODE(token.st_mode) == 0o400, 'Unsafe gateway token mount')
-        directory(Path('/run/display-ha'), owners={0, 10001})
-        require(stat.S_ISSOCK(Path('/run/display-ha/ha.sock').lstat().st_mode), 'Expected HA relay socket')
+        # Only root may replace the relay. The viewer needs search permission
+        # in its applicable class; group membership overrides the other bits.
+        relay = Path('/run/display-ha')
+        parent = directory(relay, owners={0})
+        search = stat.S_IXGRP if parent.st_gid == 10001 else stat.S_IXOTH
+        require(parent.st_mode & search and not parent.st_mode & 0o7000, 'Unsafe HA relay directory')
+        sock = (relay / 'ha.sock').lstat()
+        require(stat.S_ISSOCK(sock.st_mode) and sock.st_nlink == 1 and sock.st_uid == sock.st_gid == 10001
+                and stat.S_IMODE(sock.st_mode) == 0o600, 'Unsafe HA relay socket')
         directory(Path('/run/systemd'), owners={0})
         clock = Path('/run/systemd/timesync')
         directory(clock, owners={0, release['timesync_uid']})

@@ -3,11 +3,13 @@
 import fcntl
 import json
 import os
+import stat
 import subprocess
 import unittest
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from roles.apps.display_gateway.files import activate
@@ -407,6 +409,46 @@ class GatewayActivation(unittest.TestCase):
         with self.assertRaisesRegex(activate.ActivationError, 'fingerprint'):
             self.run_action(self.first, action='rollback', expected=second)
         self.assertFalse(self.engine.calls)
+
+    def test_relay_mount_must_be_root_controlled_and_private_to_the_viewer(self):
+        def inode(mode, uid=0, gid=0, links=1):
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid, st_nlink=links)
+
+        packages = activate.ROOT / 'packages'
+        clock = Path('/run/systemd/timesync')
+        relay = Path('/run/display-ha')
+        socket = relay / 'ha.sock'
+        viewer_dir = inode(stat.S_IFDIR | 0o700, 10001)
+        mounts = {
+            packages: inode(stat.S_IFDIR | 0o755), packages / self.first['revision']: viewer_dir,
+            activate.ROOT / 'state': viewer_dir, Path('/run/lan'): viewer_dir,
+            activate.ROOT / 'token': inode(stat.S_IFREG | 0o400, 10001),
+            clock.parent: inode(stat.S_IFDIR | 0o755), clock: inode(stat.S_IFDIR | 0o755),
+            clock / 'synchronized': inode(stat.S_IFREG | 0o644, self.first['timesync_uid']),
+            relay: inode(stat.S_IFDIR | 0o755), socket: inode(stat.S_IFSOCK | 0o600, 10001, 10001),
+        }
+        with patch.object(Path, 'lstat', lambda path: mounts[path]), \
+                patch.object(LocalEngine, 'check_paths', activate.Docker.check_paths):
+            for mode, gid in ((0o755, 0), (0o711, 0), (0o710, 10001)):
+                with self.subTest(mode=mode, gid=gid):
+                    mounts[relay] = inode(stat.S_IFDIR | mode, gid=gid)
+                    self.assertEqual(self.engine.prepare(self.root / 'a', self.first), 'sha256:' + '1' * 64)
+            self.engine.calls.clear()
+            for bad in (inode(stat.S_IFDIR | 0o755, 10001), inode(stat.S_IFDIR | 0o775), inode(stat.S_IFDIR | 0o757),
+                        inode(stat.S_IFDIR | 0o750), inode(stat.S_IFDIR | 0o701, gid=10001),
+                        inode(stat.S_IFDIR | 0o1755), inode(stat.S_IFLNK | 0o755)):
+                with self.subTest(parent=bad), self.assertRaises(activate.ActivationError):
+                    mounts[relay] = bad
+                    self.engine.prepare(self.root / 'a', self.first)
+            mounts[relay] = inode(stat.S_IFDIR | 0o755)
+            for bad in (inode(stat.S_IFSOCK | 0o600, 0, 10001), inode(stat.S_IFSOCK | 0o600, 10001, 0),
+                        inode(stat.S_IFSOCK | 0o600, 10001, 10001, links=2),
+                        inode(stat.S_IFSOCK | 0o660, 10001, 10001), inode(stat.S_IFSOCK | 0o400, 10001, 10001),
+                        inode(stat.S_IFLNK | 0o600, 10001, 10001), inode(stat.S_IFREG | 0o600, 10001, 10001)):
+                with self.subTest(socket=bad), self.assertRaises(activate.ActivationError):
+                    mounts[socket] = bad
+                    self.engine.prepare(self.root / 'a', self.first)
+            self.assertFalse(self.engine.calls)
 
     def test_unsafe_paths_wrong_hash_and_parallel_activation_are_rejected_before_docker(self):
         with self.assertRaises(activate.ActivationError):

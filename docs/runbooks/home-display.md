@@ -188,7 +188,9 @@ Keep the current and previous selections and their Compose hashes for recovery. 
 
 ### Plan, switch or recover
 
-Use an approved, backed-up host with a verified SSH key and Docker Compose. Provision the [private mounts](../../apps/apartment-dashboard/gateway/compose.yaml) and [HA relay](../../apps/apartment-dashboard/gateway/display-ha.socket) separately. `/var/lib/display` and `packages/` must be root-owned and not writable by others. The service user (UID 10001) owns `state/`, `packages/<revision>/` and `/run/lan` (0700), and `token` (0400). Keep both package revisions. Arrange for the runtime directories, relay and clock marker to be available after reboot. This play does not provision DNS, TLS, the proxy or HA.
+Use an approved, backed-up host with a verified SSH key and Docker Compose. Provision the [private mounts](../../apps/apartment-dashboard/gateway/compose.yaml) and [HA relay](../../apps/apartment-dashboard/gateway/display-ha.socket) separately. `/var/lib/display` and `packages/` must be root-owned and not writable by others. The service user (UID 10001) owns `state/`, `packages/<revision>/` and `/run/lan` (0700), and `token` (0400). Keep both package revisions. If you replace the token, recreate the gateway container: the file bind mount still points to the old file.
+
+Keep `/run/display-ha` root-owned (`0755`). Only the socket `/run/display-ha/ha.sock` belongs to UID:GID `10001:10001` (`0600`). Arrange for the runtime directories, relay and clock marker to be available after reboot. This play does not provision DNS, TLS, the proxy or HA.
 
 From the repository root, set `TARGET` to the inventory alias and `SELECTION` to the absolute private file path. Planning checks the target by SSH and, for deploy, stages a temporary copy of the Compose definition. It does not contact GitHub, pull images, read secrets or switch services.
 
