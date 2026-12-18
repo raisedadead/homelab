@@ -58,7 +58,9 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Use the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) for the production container. It is separate from the direct TLS service below. No release runs during a normal site deployment.
+Follow the [private image release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) on the ARM64 Mac. `gateway.ci.release` builds, smoke-tests and scans locally with cached inputs. Only `--publish` pushes to the private standalone GHCR package and signs the release record through the SSH agent. Keep the evidence outside Git. Deployment is a separate approval, not part of CI, a normal site deployment or the direct TLS viewer below.
+
+From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy using Python's standard library and a temporary OpenSSH agent. No package access or operator key is needed.
 
 With the same cached inputs as above, run these from the repository root:
 
