@@ -8,10 +8,28 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from gateway.ci.scan import _require_database, _require_version, scan
+from gateway.ci.scan import (
+    _require_database,
+    _require_inventory,
+    _require_version,
+    main,
+    scan,
+)
 
 
 class ScanPolicy(unittest.TestCase):
+    def test_inventory_requires_locked_package_in_unambiguous_spdx(self):
+        package = {'name': 'websockets', 'versionInfo': '15.0.1'}
+        inventory = {'spdxVersion': 'SPDX-2.3', 'packages': [package]}
+        for change in ({'spdxVersion': 'SPDX-3.0'}, {'packages': []}, {'packages': [package, None]},
+                       {'packages': [package | {'name': 'other'}]},
+                       {'packages': [package | {'versionInfo': '15.0.0'}]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                _require_inventory(json.dumps(inventory | change).encode())
+        for raw in (b'{}', b'[]', b'null', b'{"packages":[],' + json.dumps(inventory).encode()[1:]):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                _require_inventory(raw)
+
     def test_requires_stable_supported_version(self):
         _require_version(b'Version: 0.77.0\n')
         _require_version(b'Version: 0.100.1\n')
@@ -60,6 +78,30 @@ class ScannerFailure(unittest.TestCase):
             'Version': 2, 'UpdatedAt': (now - timedelta(hours=1)).isoformat(),
             'DownloadedAt': now.isoformat(), 'NextUpdate': (now + timedelta(hours=1)).isoformat(),
         }))
+
+    def test_explicit_scanner_and_cache_only_export_valid_inventory(self):
+        cache = self.archive.parent / 'runner-cache'
+        (self.archive.parent / '.cache/trivy').rename(cache)
+        executable = self.archive.parent / 'runner-trivy'
+        executable.write_text("""#!/bin/sh
+[ -z "$TRIVY_SKIP_FILES" ] || exit 1
+if [ "$1" = --version ]; then
+    echo 'Version: 0.77.0'
+elif [ "$2" = --input ]; then
+    case "$*" in
+        *--format*) /bin/cat "$3" ;;
+    esac
+fi
+""")
+        executable.chmod(0o700)
+        with self.assertRaisesRegex(ValueError, 'Invalid SPDX'):
+            scan(self.archive, self.sbom, trivy=executable, cache_dir=cache)
+        self.assertFalse(self.sbom.exists())
+        data = b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"websockets","versionInfo":"15.0.1"}]}'
+        self.archive.write_bytes(data)
+        with patch.dict('os.environ', TRIVY_SKIP_FILES='*'):
+            main([str(self.archive), str(self.sbom), '--trivy', str(executable), '--cache-dir', str(cache)])
+        self.assertEqual(self.sbom.read_bytes(), data)
 
     def test_missing_scanner_blocks_inventory(self):
         with self.assertRaisesRegex(ValueError, 'version check'):

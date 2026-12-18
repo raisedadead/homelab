@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 from roles.apps.display_gateway.files import stage
 
-IMAGE = 'ghcr.io/test-owner/apartment-gateway@sha256:' + 'a' * 64
+IMAGE = 'ghcr.io/raisedadead/apartment-gateway@sha256:' + 'a' * 64
 TOKEN = 'fictional.bearer+/=='
-REQUEST = {'image': IMAGE, 'token': TOKEN}
+REQUEST = {'image': IMAGE}
 PAYLOAD = json.dumps(REQUEST)
 
 # An executable, not a Docker wrapper. Never consult a daemon, PATH or a real home.
@@ -33,9 +33,10 @@ assert os.environ['HOME'] == os.environ['PATH'] == str(config)
 assert not any(k.startswith('DOCKER_') or k == 'HTTPS_PROXY' for k in os.environ)
 assert token not in str(os.environ) and token not in str(args)
 assert not sys.stdin.read()
+assert Path.cwd() == config
+assert not list(config.iterdir())
 state = root / 'pulled'
 if args[5] == 'inspect':
-    assert not list(config.iterdir())
     assert args[6] == '--format' and args[8:] == [image]
     if mode == 'offline':
         sys.exit('daemon unavailable ' + token)
@@ -50,13 +51,8 @@ if args[5] == 'inspect':
               json.dumps([image[:-1] + 'b' if mode == 'wrong-digest' else image]))
 else:
     assert args[5:] == ['pull', '--platform', 'linux/arm64', image]
-    with (config / 'config.json').open() as credentials:
-        info = os.fstat(credentials.fileno())
-        assert info.st_nlink == 0
-        assert stat.S_IMODE(info.st_mode) == 0o600
-        assert json.load(credentials) == {'auths': {'ghcr.io': {'registrytoken': token}}}
     print(token)
-    print('private registry: ' + token, file=sys.stderr)
+    print('registry: ' + token, file=sys.stderr)
     if mode == 'denied':
         sys.exit(1)
     state.touch()
@@ -77,9 +73,11 @@ class StageGateway(unittest.TestCase):
         self.enterContext(patch.object(stage, 'runtime', return_value=str(self.run_dir)))
         self.enterContext(patch.dict(os.environ, HOME=str(self.root), DOCKER_CONFIG=str(self.root),
                                      DOCKER_CONTEXT='remote', DOCKER_HOST='tcp://example.test',
+                                     DOCKER_AUTH_CONFIG=TOKEN, PATH=str(self.root),
                                      HTTPS_PROXY='http://example.test'))
         self.original = self.root / 'config.json'
-        self.original.write_text('{"credsStore":"untouched"}')
+        self.ambient = json.dumps({'credsStore': 'untouched', 'auths': {'ghcr.io': {'auth': TOKEN}}})
+        self.original.write_text(self.ambient)
 
     def invoke(self, mode, payload=PAYLOAD, changed=None):
         (self.root / 'mode').write_text(mode)
@@ -89,7 +87,7 @@ class StageGateway(unittest.TestCase):
         with patch.object(sys, 'stdin', StringIO(payload)), redirect_stdout(out), redirect_stderr(err):
             status = stage.main()
         self.assertEqual(list(self.run_dir.iterdir()), [])
-        self.assertEqual(self.original.read_text(), '{"credsStore":"untouched"}')
+        self.assertEqual(self.original.read_text(), self.ambient)
         if changed is None:
             self.assertNotEqual(status, 0)
             self.assertEqual(out.getvalue(), '')
@@ -120,13 +118,14 @@ class StageGateway(unittest.TestCase):
         for image in [IMAGE.upper(), IMAGE[:-1], IMAGE + '\n', IMAGE + ':latest',
                       IMAGE.replace('ghcr.io', 'ghcr.io.example.test'),
                       IMAGE.replace('ghcr.io', 'ghcr-io'),
-                      IMAGE.replace('test-owner', 'user@owner'), IMAGE.replace('test-owner', '../owner'),
+                      IMAGE.replace('raisedadead', 'raisedadead-test'), IMAGE.replace('raisedadead', '../owner'),
+                      IMAGE.split('@')[0] + ':latest', IMAGE.replace('@', ':v1@'), IMAGE[:-1] + 'A',
                       IMAGE.replace('apartment-gateway', 'other'), IMAGE.split('@')[0], None]:
             with self.subTest(image=image):
                 self.assertEqual(self.invoke('normal', json.dumps(REQUEST | {'image': image})), [])
-        for payload in ['{', '[]', '{"token":"other",' + PAYLOAD[1:],
+        for payload in ['{', '[]', '{}', '{"image":"other",' + PAYLOAD[1:],
                         json.dumps(REQUEST | {'username': 'unexpected'}),
-                        json.dumps(REQUEST | {'token': ''}), json.dumps(REQUEST | {'token': 'a\nb'})]:
+                        json.dumps(REQUEST | {'token': TOKEN}), json.dumps(REQUEST | {'token': ''})]:
             self.assertEqual(self.invoke('normal', payload), [])
 
 

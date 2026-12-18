@@ -1,26 +1,21 @@
-"""Stage a verified private gateway digest on the local Docker daemon."""
+"""Stage a verified public gateway digest on the local Docker daemon."""
 
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 
 DOCKER = '/usr/bin/docker'
-ACCOUNT = r'[a-z0-9](?:-?[a-z0-9])*'
-IMAGE = rf'ghcr\.io/(?=[^/]{{1,39}}/){ACCOUNT}/apartment-gateway@sha256:[0-9a-f]{{64}}'
+IMAGE = r'ghcr\.io/raisedadead/apartment-gateway@sha256:[0-9a-f]{64}'
 
 
 def request(pairs):
     data = dict(pairs)
-    if len(pairs) != 2 or data.keys() != {'image', 'token'}:
+    if len(pairs) != 1 or 'image' not in data:
         raise ValueError
-    if not all(isinstance(value, str) for value in data.values()):
-        raise TypeError
-    if (not re.fullmatch(IMAGE, data['image'])
-            or not re.fullmatch(r'[A-Za-z0-9._~+/-]+=*', data['token'])):
+    if not isinstance(data['image'], str) or not re.fullmatch(IMAGE, data['image']):
         raise ValueError
     return data
 
@@ -34,12 +29,13 @@ def runtime():
     return '/run'
 
 
-def docker(config, *args, auth_fd=None):
+def docker(config, *args):
+    # Empty PATH directory prevents Docker from discovering a credential helper.
     return subprocess.run(
         [DOCKER, '--host', 'unix:///var/run/docker.sock', '--config', config, 'image', *args],
         env={'HOME': config, 'PATH': config}, cwd=config,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL if auth_fd is not None else subprocess.PIPE,
-        stderr=subprocess.PIPE, pass_fds=() if auth_fd is None else (auth_fd,), timeout=300, check=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if args[0] == 'inspect' else subprocess.DEVNULL,
+        stderr=subprocess.PIPE, timeout=300, check=False,
     )
 
 
@@ -61,19 +57,11 @@ def cached(config, image):
     return True
 
 
-def stage(image, token):
+def stage(image):
     with TemporaryDirectory(dir=runtime(), prefix='gateway-') as config:
         if cached(config, image):
             return False
-        # Only the pull inherits this anonymous 0600 file. Even a hard kill
-        # cannot leave a readable credential behind in the runtime directory.
-        with TemporaryFile(dir=config) as credentials:
-            credentials.write(json.dumps({'auths': {'ghcr.io': {'registrytoken': token}}}).encode())
-            credentials.seek(0)
-            path = Path(config) / 'config.json'
-            path.symlink_to(f'/dev/fd/{credentials.fileno()}')
-            result = docker(config, 'pull', '--platform', 'linux/arm64', image, auth_fd=credentials.fileno())
-            path.unlink()
+        result = docker(config, 'pull', '--platform', 'linux/arm64', image)
         if result.returncode or not cached(config, image):
             raise ValueError
         return True

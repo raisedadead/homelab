@@ -37,6 +37,7 @@ def build(base: str, context: Path) -> str:
     with tempfile.TemporaryDirectory() as work:
         result = Path(work) / 'id'
         subprocess.run([*docker, 'build', '--network=none', '--pull=false', '--build-arg', f'BASE={base}',
+                        '--label', 'org.opencontainers.image.source=https://github.com/raisedadead/homelab',
                         '--iidfile', result, '--file', ROOT / 'gateway/Dockerfile', context], check=True)
         return result.read_text().strip()
 

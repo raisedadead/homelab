@@ -13,8 +13,7 @@ ANSIBLE = Path(__file__).resolve().parents[2]
 APP = ANSIBLE.parent / 'apps/apartment-dashboard'
 TARGET = 'gateway-fixture'
 HOST = 'first.example.test'
-BUILD = {'source': 'a' * 40, 'release_sha256': 'f' * 64,
-         'image': 'ghcr.io/fixture/apartment-gateway@sha256:' + 'b' * 64}
+BUILD = {'source': 'a' * 40, 'image': 'ghcr.io/raisedadead/apartment-gateway@sha256:' + 'b' * 64}
 
 
 def local_image():
@@ -152,7 +151,7 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
     blocked = work / 'blocked'
     for name in ('op', 'gh', 'ssh-keygen', 'scp', 'sftp'):
         guard = work / name
-        guard.write_text('#!/bin/sh\necho "$0" > "$HOME/blocked"\nexit 1\n')
+        guard.write_text(f'#!/bin/sh\necho "$0" >> {shlex.quote(str(blocked))}\nexit 1\n')
         guard.chmod(0o700)
     config = work / 'ansible.cfg'
     config.write_text('[defaults]\nstdout_callback = ansible.posix.json\n[inventory]\nenable_plugins = yaml\n')
@@ -161,7 +160,10 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
     runtime = {'timesync_uid': 101, 'origin': 'https://display.example.test', 'revision': 'c' * 64}
     variables = {'gateway_' + key: value for key, value in runtime.items()}
 
-    def play(host=HOST, build=BUILD, approve=None, *, pending=None, evidence=work / 'private-evidence', reject=False):
+    role = work / 'roles/apps/display_gateway'
+    shutil.copytree(ANSIBLE / 'roles/apps/display_gateway', role)
+
+    def play(host=HOST, build=BUILD, approve=None, *, pending=None, reject=False, deny_attestation=False):
         connection = {'ansible_connection': 'ssh', 'ansible_host': host, 'ansible_user': 'root',
                       'ansible_python_interpreter': '/usr/bin/python3', 'ansible_ssh_executable': str(transport),
                       'ansible_ssh_transfer_method': 'piped'}
@@ -170,31 +172,34 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
         selection = variables | {'gateway_build': build, 'gateway_operation': operation}
         if pending:
             selection['gateway_compose_sha256'] = compose
-        else:
-            # Plans bind a controller path but require neither evidence files nor a trust key.
-            selection['gateway_evidence_dir'] = str(evidence)
         if approve is not None:
             selection['gateway_approve'] = approve
         result = subprocess.run(
             [ANSIBLE / '.venv/bin/ansible-playbook', '-i', inventory, '--limit', TARGET,
              ANSIBLE / 'playbooks/display-gateway.yml', '-e', json.dumps(selection)],
             cwd=work, env={'HOME': str(work), 'PATH': f'{work}:/usr/bin:/bin', 'LANG': 'en_US.UTF-8',
-                           'ANSIBLE_CONFIG': str(config), 'ANSIBLE_ROLES_PATH': str(ANSIBLE / 'roles'),
-                           'PYTHONDONTWRITEBYTECODE': '1', 'LAB_HOST': host, 'OP_ACCOUNT': 'fixture'},
+                           'ANSIBLE_CONFIG': str(config), 'ANSIBLE_ROLES_PATH': str(work / 'roles'),
+                           'PYTHONDONTWRITEBYTECODE': '1', 'LAB_HOST': host},
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=60, check=False,
         )
-        if blocked.exists():
+        if deny_attestation:
+            assert blocked.read_text().splitlines() == [str(work / 'gh')]
+            blocked.unlink()
+        elif blocked.exists():
             raise AssertionError(f'Attempted forbidden command: {blocked.read_text()}')
-        assert str(evidence) not in result.stdout
         report = json.loads(result.stdout)
         run, = report['plays']
         events = [task['hosts'][TARGET] for task in run['tasks'] if TARGET in task['hosts']]
         failures = [event for event in events if event.get('failed')]
         stats = report['stats'][TARGET]
-        applied = approve is not None and not reject
-        if result.returncode != (2 if reject else 0) or bool(stats['changed']) != applied or stats['unreachable']:
+        failed = reject or deny_attestation
+        applied = approve is not None and not failed
+        if result.returncode != (2 if failed else 0) or bool(stats['changed']) != applied or stats['unreachable']:
             raise AssertionError((result.returncode, stats, failures))
-        if reject:
+        if deny_attestation:
+            failure, = failures
+            assert 'Gateway attestation verification failed' in failure['stderr']
+        elif reject:
             failure, = failures
             assert failure.get('assertion') == 'gateway_approve == gateway_digest', failure
             assert failure['evaluated_to'] is False
@@ -204,7 +209,7 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
                             and not event.get('skipped')]
         assert review['operation'] == operation
         assert review['image_digest'] == build['image'].split('@')[1]
-        assert review['release_sha256'] == build['release_sha256']
+        assert review['source'] == build['source']
         assert review['compose_sha256'] == compose
         state = review['state']
         assert state['previous'] == 'none' and state['changed'] is False
@@ -223,12 +228,17 @@ exec {shlex.join(guest)} /bin/sh -c "$2"
     approval, candidate = play()
     repeated = play()
     assert repeated == (approval, candidate)
+    assert play(approve=approval, deny_attestation=True) == (approval, candidate)
     other, same = play(host='second.example.test')
     assert other != approval and same == candidate
-    rebound, same = play(build=BUILD | {'release_sha256': '0' * 64}, approve=approval, reject=True)
+    rebound, same = play(build=BUILD | {'source': '0' * 40}, approve=approval, reject=True)
     assert rebound != approval and same == candidate
-    relocated, same = play(evidence=work / 'other-evidence', approve=approval, reject=True)
-    assert relocated != approval and same == candidate
+    verifier = role / 'verify.py'
+    original = verifier.read_bytes()
+    verifier.write_bytes(original + b'\n')
+    revised, same = play(approve=approval, reject=True)
+    assert revised != approval and same == candidate
+    verifier.write_bytes(original)
     changed = BUILD | {'image': BUILD['image'][:-1] + 'd'}
     replacement, next_candidate = play(build=changed)
     assert replacement != approval and next_candidate != candidate
@@ -279,7 +289,7 @@ def main():
             rehearse(Path(temp).resolve(), guest)
         finally:
             subprocess.run([*docker, 'container', 'rm', '--force', container], check=True, stdout=subprocess.DEVNULL)
-    print('PASS: stable plans, target, image and evidence binding, stale approvals rejected, offline recovery to current')
+    print('PASS: stable plans, target, image, source and verifier binding, stale approvals rejected, offline recovery')
 
 
 if __name__ == '__main__':

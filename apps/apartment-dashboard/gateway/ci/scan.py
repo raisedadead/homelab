@@ -1,5 +1,6 @@
 """Offline gateway scans: stable Trivy >= 0.77.0 and a current ~/.cache/trivy DB."""
 
+import argparse
 import json
 import os
 import pwd
@@ -33,13 +34,37 @@ def _require_database(cache: Path, now: datetime) -> None:
                 and updated <= downloaded <= now < due and now - updated < timedelta(days=1)):
             return
     except (OSError, KeyError, TypeError, ValueError):
-        raise ValueError('Missing or invalid Trivy database in ~/.cache/trivy') from None
-    raise ValueError('Require a current Trivy v2 database in ~/.cache/trivy')
+        raise ValueError('Missing or invalid Trivy database') from None
+    raise ValueError('Require a current Trivy v2 database')
 
 
-def scan(archive: Path, sbom: Path) -> None:
+def _require_inventory(raw: bytes) -> None:
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError('Duplicate SPDX field')
+        return result
+
+    def invalid_number(value):
+        raise ValueError('Invalid SPDX number')
+
+    try:
+        document = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_fields, parse_constant=invalid_number)
+    except (ValueError, RecursionError):
+        raise ValueError('Invalid SPDX JSON') from None
+    if not isinstance(document, dict) or not document:
+        raise ValueError('Expected a nonempty SPDX document')
+    version, packages = document.get('spdxVersion'), document.get('packages')
+    if (not isinstance(version, str) or not re.fullmatch(r'SPDX-2\.[0-9]+', version)
+            or not isinstance(packages, list) or not all(isinstance(p, dict) for p in packages)
+            or not any(p.get('name') == 'websockets' and p.get('versionInfo') == '15.0.1' for p in packages)):
+        raise ValueError('Expected an SPDX 2.x inventory with websockets 15.0.1')
+
+
+def scan(archive: Path, sbom: Path, *, trivy: Path | None = None, cache_dir: Path | None = None) -> None:
     """Gate the saved image before creating a new SPDX inventory of that archive."""
-    cache = Path(pwd.getpwuid(os.getuid()).pw_dir) / '.cache/trivy'
+    executable = trivy.resolve() if trivy else Path(TRIVY)
+    cache = cache_dir.resolve() if cache_dir else Path(pwd.getpwuid(os.getuid()).pw_dir) / '.cache/trivy'
     _require_database(cache, datetime.now(UTC))
     # No checkout config, ignore files, user plugins, credentials or inherited
     # TRIVY_* overrides. Keep layer analysis (including findings) out of the DB cache.
@@ -49,7 +74,7 @@ def scan(archive: Path, sbom: Path) -> None:
         def run(stage: str, *args: str, stdout: int = subprocess.DEVNULL):
             try:
                 return subprocess.run(
-                    [TRIVY, *args], cwd=work, env=env, check=True, timeout=300,
+                    [executable, *args], cwd=work, env=env, check=True, timeout=300,
                     stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
                 ).stdout
             except (OSError, subprocess.SubprocessError):
@@ -66,5 +91,29 @@ def scan(archive: Path, sbom: Path) -> None:
             '--exit-code', '1')
         run('vulnerability or OS support check', *image, '--scanners', 'vuln',
             '--severity', 'HIGH,CRITICAL', '--exit-code', '1', '--exit-on-eol', '1')
-        with sbom.open('xb') as output:
+        with tempfile.TemporaryFile(dir=work) as output:
             run('inventory', *image, '--format', 'spdx-json', stdout=output.fileno())
+            if not 0 < output.tell() <= 16 * 1024 * 1024:
+                raise ValueError('Invalid SPDX inventory size')
+            output.seek(0)
+            raw = output.read()
+        _require_inventory(raw)
+        with sbom.open('xb') as destination:
+            destination.write(raw)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('sbom', type=Path, help='New SPDX JSON file')
+    parser.add_argument('--trivy', type=Path, help='Trusted Trivy executable')
+    parser.add_argument('--cache-dir', type=Path, help='Trivy cache containing db/')
+    args = parser.parse_args(argv)
+    try:
+        scan(args.archive, args.sbom, trivy=args.trivy, cache_dir=args.cache_dir)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+
+
+if __name__ == '__main__':
+    main()

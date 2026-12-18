@@ -1,81 +1,66 @@
-"""Check the approved private build on the controller. Only a pull bearer leaves it."""
+"""Verify the approved gateway's GitHub provenance on the controller."""
 
-import base64
-import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
-from http.client import HTTPException
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-ITEM = 'op://1P-CLI-AND-API/Homelab-Gateway-Release'
-
-
-def _load(name):
-    # Under python -IB load only the controller checkout, never the evidence directory or cwd.
-    path = Path(__file__).resolve().parents[4] / 'apps/apartment-dashboard/gateway/ci' / f'{name}.py'
-    spec = spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ImportError(name)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-evidence = _load('evidence')
-publish = _load('publish')
-
-
-def require(condition):
-    if not condition:
-        raise ValueError('Gateway release not verified')
+REPO = 'raisedadead/homelab'
+PACKAGE = 'ghcr.io/raisedadead/apartment-gateway'
 
 
 def _unique(pairs):
     data = dict(pairs)
-    require(len(data) == len(pairs))
+    if len(data) != len(pairs):
+        raise ValueError
     return data
 
 
-def secret(field):
-    value = subprocess.check_output(
-        ['op', 'read', '--no-newline', '--account', os.environ['OP_ACCOUNT'], f'{ITEM}/{field}'],
-        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
-    ).decode()
-    require(value and not any(c.isspace() for c in value))
-    return value
-
-
-def pull_token(image):
-    repo, digest = image.removeprefix('ghcr.io/').split('@')
-    owner, _ = repo.split('/')
-    username = secret('username')
-    credential = secret('credential')
-    publish.check_package(owner, credential)
-    auth = 'Basic ' + base64.b64encode(f'{username}:{credential}'.encode()).decode()
-    manifest, token = publish.check_access(repo, auth, digest)
-    require('sha256:' + hashlib.sha256(manifest).hexdigest() == digest)
-    require(re.fullmatch(r'[A-Za-z0-9._~+/-]+=*', token))
-    return token
+def _verify(image, source):
+    gh = shutil.which('gh')
+    if not gh:
+        sys.exit('GitHub CLI with attestation verification is required')
+    # Keep only the controller's GitHub CLI login. The OCI keychain also
+    # checks HOME and alternate registry auth files, not just DOCKER_CONFIG.
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'gh'
+    with TemporaryDirectory(prefix='gateway-verify-') as home:
+        docker = Path(home) / '.docker'
+        docker.mkdir()
+        env = {'HOME': home, 'DOCKER_CONFIG': str(docker), 'PATH': '/usr/bin:/bin',
+               'GH_CONFIG_DIR': os.environ.get('GH_CONFIG_DIR') or str(config),
+               'GH_PROMPT_DISABLED': '1', 'GH_NO_UPDATE_NOTIFIER': '1'}
+        result = subprocess.check_output(
+            [gh, 'attestation', 'verify', 'oci://' + image, '--hostname', 'github.com', '--repo', REPO,
+             '--source-digest', source, '--source-ref', 'refs/heads/main',
+             '--signer-workflow', REPO + '/.github/workflows/gateway-release.yml', '--signer-digest', source,
+             '--deny-self-hosted-runners', '--format', 'json'],
+            env=env, cwd=home, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        )
+    verified = json.loads(result, object_pairs_hook=_unique)
+    subject = {'name': PACKAGE, 'digest': {'sha256': image.split(':')[1]}}
+    if not isinstance(verified, list) or not any(
+        item['verificationResult']['statement']['subject'] == [subject] for item in verified
+    ):
+        raise ValueError
 
 
 def main():
     try:
-        require(not sys.stdout.isatty())
-        request = json.load(sys.stdin, object_pairs_hook=_unique)
-        require(isinstance(request, dict) and request.keys() == {'build', 'evidence_dir'})
-        build = request['build']
-        directory = Path(request['evidence_dir'])
-        require(isinstance(build, dict) and directory.is_absolute())
-        evidence.verify_evidence(build, directory)
-        token = pull_token(build['image'])
-    except (ValueError, TypeError, KeyError, AttributeError, OSError, HTTPException,
-            subprocess.SubprocessError, RuntimeError):
-        sys.exit('Release evidence or registry authorization failed')
-    print(json.dumps({'image': build['image'], 'token': token}))
+        build = json.load(sys.stdin, object_pairs_hook=_unique)
+        if (not isinstance(build, dict) or build.keys() != {'image', 'source'}
+                or not re.fullmatch(re.escape(PACKAGE) + r'@sha256:[a-f0-9]{64}', build['image'])
+                or not re.fullmatch(r'[a-f0-9]{40}', build['source'])):
+            raise ValueError
+    except (ValueError, TypeError, RecursionError):
+        sys.exit('Expected the pinned gateway image and source commit')
+    try:
+        _verify(build['image'], build['source'])
+    except (ValueError, TypeError, KeyError, OSError, RecursionError, subprocess.SubprocessError):
+        sys.exit('Gateway attestation verification failed; check the approved release and GitHub CLI login')
 
 
 if __name__ == '__main__':

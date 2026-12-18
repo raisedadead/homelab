@@ -33,10 +33,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check local release policy with a disposable SSH agent
+      - name: Check gateway build and scan policy offline
         working-directory: apps/apartment-dashboard
         run: python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'
-      - name: Check deployment, evidence and rollback without a registry or credentials
+      - name: Check deployment, attestation policy and rollback offline
         working-directory: ansible
         run: |
           for suite in test_gateway_evidence test_stage test_activate; do

@@ -1,7 +1,5 @@
-"""Exercise the controller with disposable signing keys and an offline registry."""
+"""Exercise the controller's attestation policy without network or login access."""
 
-import base64
-import hashlib
 import json
 import os
 import subprocess
@@ -11,141 +9,97 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock, patch
 
 from roles.apps.display_gateway import verify
 
 SHA = 'a' * 40
-MANIFEST = b'{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}'
-DIGEST = 'sha256:' + hashlib.sha256(MANIFEST).hexdigest()
-IMAGE = 'ghcr.io/test-owner/apartment-gateway@' + DIGEST
-SBOM = b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"websockets","versionInfo":"15.0.1"}]}'
-DENIAL = (403, b'{"errors":[{"code":"DENIED"}]}')
+PACKAGE = 'ghcr.io/raisedadead/apartment-gateway'
+DIGEST = 'b' * 64
+IMAGE = PACKAGE + '@sha256:' + DIGEST
+BUILD = {'image': IMAGE, 'source': SHA}
+
+
+def _result(package=PACKAGE, digest=DIGEST):
+    subject = {'name': package, 'digest': {'sha256': digest}}
+    return json.dumps([{'verificationResult': {'statement': {'subject': [subject]}}}]).encode()
 
 
 class Evidence(unittest.TestCase):
     def setUp(self):
-        home = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'PATH': os.environ['PATH']}, clear=True))
-        config = home / '.config'
-        config.mkdir(mode=0o700)
-        (config / 'homelab').mkdir(mode=0o700)
-        self.trust = config / 'homelab/gateway-signing.pub'
-        key = home / 'signer'
-        self._generate(key)
-        key.with_suffix('.pub').rename(self.trust)
-        self.directory = home / 'evidence'
-        self.directory.mkdir(mode=0o700)
-        self.release = self.directory / 'release.json'
-        self.sbom = self.directory / 'sbom.spdx.json'
-        self.sbom.write_bytes(SBOM)
-        raw = json.dumps({'source': SHA, 'image': IMAGE, 'version': '1.2.3',
-                          'sbom_sha256': hashlib.sha256(SBOM).hexdigest()}, sort_keys=True).encode()
-        self.release.write_bytes(raw)
-        subprocess.run(['ssh-keygen', '-Y', 'sign', '-n', 'homelab-gateway', '-f', key, self.release],
-                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
-        self.build = {'source': SHA, 'image': IMAGE, 'release_sha256': hashlib.sha256(raw).hexdigest()}
-        self.request = {'build': self.build, 'evidence_dir': str(self.directory)}
+        home = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            'HOME': home, 'DOCKER_CONFIG': home, 'REGISTRY_AUTH_FILE': home, 'GH_HOST': 'other.example.test',
+            'GH_TOKEN': 'fixture', 'GITHUB_TOKEN': 'fixture', 'DOCKER_AUTH_CONFIG': 'fixture',
+        }, clear=True))
+        self.gh = Mock(return_value='/fixture/gh')
+        self.check_output = Mock(return_value=_result())
+        self.enterContext(patch.object(verify.shutil, 'which', new=self.gh))
+        self.enterContext(patch.object(subprocess, 'check_output', new=self.check_output))
 
-        credentials = {'username': 'reader', 'credential': 'fictional'}
-        self.secret = self.enterContext(patch.object(verify, 'secret', side_effect=credentials.__getitem__))
-        self.get = self.enterContext(patch.object(verify.publish, 'get', side_effect=self._registry))
-        self.owner = {'login': 'test-owner', 'type': 'User', 'id': 1}
-        self.package = {'owner': self.owner, 'id': 2, 'name': 'apartment-gateway', 'package_type': 'container',
-                        'visibility': 'private', 'repository': None}
-        self.manifest = MANIFEST
-        self.anonymous = DENIAL
-
-    @staticmethod
-    def _generate(key):
-        subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'offline', '-f', key],
-                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
-
-    def _registry(self, host, path, authorization=None, accept='application/json'):
-        if host == 'api.github.com':
-            self.assertEqual(authorization, 'Bearer fictional')
-            if path == '/users/test-owner':
-                return 200, json.dumps(self.owner).encode()
-            self.assertEqual(path, '/users/test-owner/packages/container/apartment-gateway')
-            return 200, json.dumps(self.package).encode()
-        self.assertEqual(host, 'ghcr.io')
-        if path.startswith('/token?'):
-            self.assertEqual(parse_qs(urlsplit(path).query), {
-                'service': ['ghcr.io'], 'scope': ['repository:test-owner/apartment-gateway:pull']})
-            if not authorization:
-                return 200, b'{"token":"anonymous"}'
-            self.assertEqual(authorization, 'Basic ' + base64.b64encode(b'reader:fictional').decode())
-            return 200, b'{"token":"scoped"}'
-        self.assertEqual(path, '/v2/test-owner/apartment-gateway/manifests/' + DIGEST)
-        if authorization == 'Bearer anonymous':
-            return self.anonymous
-        self.assertEqual(authorization, 'Bearer scoped')
-        return 200, self.manifest
-
-    def _reject(self, payload=None, *, before_access=True):
+    def _invoke(self, payload, failure=None):
         out, err = StringIO(), StringIO()
-        with (patch.object(sys, 'stdin', StringIO(payload or json.dumps(self.request))),
-              redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as failure):
-            verify.main()
-        self.assertEqual(failure.exception.code, 'Release evidence or registry authorization failed')
+        with patch.object(sys, 'stdin', StringIO(payload)), redirect_stdout(out), redirect_stderr(err):
+            if failure:
+                with self.assertRaises(SystemExit) as rejected:
+                    verify.main()
+                self.assertIn(failure, str(rejected.exception))
+                self.assertNotIn('fixture', str(rejected.exception))
+            else:
+                verify.main()
         self.assertEqual(out.getvalue(), '')
         self.assertEqual(err.getvalue(), '')
-        if before_access:
-            self.secret.assert_not_called()
-            self.get.assert_not_called()
 
-    def test_only_pull_bearer_and_verified_digest_reach_the_host(self):
-        out, err = StringIO(), StringIO()
-        with (patch.object(sys, 'stdin', StringIO(json.dumps(self.request))),
-              redirect_stdout(out), redirect_stderr(err)):
-            verify.main()
-        self.assertEqual(json.loads(out.getvalue()), {'image': IMAGE, 'token': 'scoped'})
-        self.assertEqual(err.getvalue(), '')
+    def test_approved_image_and_commit_require_the_same_hosted_workflow_revision(self):
+        def check(command, *, env, cwd, stdin, stderr, timeout):
+            self.assertEqual(command, [
+                '/fixture/gh', 'attestation', 'verify', 'oci://' + IMAGE, '--hostname', 'github.com',
+                '--repo', 'raisedadead/homelab', '--source-digest', SHA, '--source-ref', 'refs/heads/main',
+                '--signer-workflow', 'raisedadead/homelab/.github/workflows/gateway-release.yml',
+                '--signer-digest', SHA, '--deny-self-hosted-runners', '--format', 'json',
+            ])
+            self.assertEqual(env['GH_CONFIG_DIR'], str(Path.home() / '.config/gh'))
+            self.assertNotEqual(env['HOME'], os.environ['HOME'])
+            self.assertEqual(cwd, env['HOME'])
+            self.assertEqual(Path(env['DOCKER_CONFIG']), Path(cwd) / '.docker')
+            self.assertFalse(any(Path(env['DOCKER_CONFIG']).iterdir()))
+            self.assertFalse(set(env) & {'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'REGISTRY_AUTH_FILE', 'DOCKER_AUTH_CONFIG'})
+            self.assertEqual(env['PATH'], '/usr/bin:/bin')
+            self.assertEqual(stdin, subprocess.DEVNULL)
+            self.assertEqual(stderr, subprocess.DEVNULL)
+            self.assertGreater(timeout, 0)
+            return _result()
 
-    def test_only_exact_local_request_and_pinned_build(self):
-        for update in [
-            {'source': 'b' * 40}, {'release_sha256': '0' * 64}, {'signed': False},
-            {'image': IMAGE.replace('test-owner', 'other')}, {'image': IMAGE.replace(DIGEST, 'sha256:' + '0' * 64)},
-        ]:
-            with self.subTest(update=update), patch.dict(self.build, update):
-                self._reject()
-        for invalid in [self.build, self.request | {'evidence_dir': 'relative'},
-                        self.request | {'key': str(self.trust)}, self.request | {'build': {'image': IMAGE}}]:
-            self._reject(json.dumps(invalid))
-        self._reject('{"build":{},' + json.dumps(self.request)[1:])
+        self.check_output.side_effect = check
+        self._invoke(json.dumps(BUILD))
+        self.check_output.assert_called_once()
+        self.assertFalse(Path(self.check_output.call_args_list[-1].kwargs['cwd']).exists())
 
-    def test_repinning_edited_bytes_cannot_replace_a_signature(self):
-        modified = self.release.read_bytes() + b'\n'
-        self.release.write_bytes(modified)
-        self.build['release_sha256'] = hashlib.sha256(modified).hexdigest()
-        self._reject()
+    def test_bad_selection_is_rejected_before_invoking_gh(self):
+        for invalid in [None, [], {'image': IMAGE}, BUILD | {'source': None}, BUILD | {'source': SHA.upper()},
+                        BUILD | {'source': SHA + '\n'}, BUILD | {'release_sha256': DIGEST},
+                        BUILD | {'image': IMAGE.replace('raisedadead', 'other')},
+                        BUILD | {'image': IMAGE.replace('gateway', 'gateway-copy')},
+                        BUILD | {'image': IMAGE[:-1]}, BUILD | {'image': IMAGE + '\n'},
+                        BUILD | {'image': PACKAGE + ':latest'}, BUILD | {'image': IMAGE.replace(DIGEST, DIGEST.upper())}]:
+            with self.subTest(invalid=invalid):
+                self._invoke(json.dumps(invalid), 'pinned gateway image')
+        self._invoke('{"image":"other",' + json.dumps(BUILD)[1:], 'pinned gateway image')
+        self.check_output.assert_not_called()
 
-    def test_missing_or_untrusted_signature_never_falls_back_to_bundle_key(self):
-        self.trust.rename(self.directory / self.trust.name)
-        self._reject()
-        self._generate(self.trust.with_suffix(''))
-        self._reject()
-        (self.directory / self.trust.name).replace(self.trust)
-        (self.directory / 'release.json.sig').unlink()
-        self._reject()
+    def test_no_attestation_or_wrong_subject_blocks_staging(self):
+        for result in [b'[]', b'not json', b'[{}]', _result(package='ghcr.io/other/apartment-gateway'),
+                       _result(digest='0' * 64)]:
+            self.check_output.return_value = result
+            self._invoke(json.dumps(BUILD), 'attestation verification failed')
 
-    def test_missing_or_altered_inventory_blocks_credential_access(self):
-        self.sbom.write_bytes(SBOM + b' ')
-        self._reject()
-        self.sbom.unlink()
-        self._reject()
-
-    def test_public_linked_or_wrong_owner_package_never_reaches_stage(self):
-        for update in [{'visibility': 'public'}, {'repository': {'id': 3, 'private': True}},
-                       {'owner': self.owner | {'login': 'other', 'id': 4}}]:
-            with self.subTest(update=update), patch.dict(self.package, update):
-                self._reject(before_access=False)
-
-    def test_anonymous_denial_and_authenticated_digest_are_both_required(self):
-        for response in [(200, MANIFEST), (404, DENIAL[1]), (403, b'{"errors":[{"code":"TOOMANYREQUESTS"}]}')]:
-            self.anonymous = response
-            self._reject(before_access=False)
-        self.anonymous = DENIAL
-        self.manifest = MANIFEST + b' '
-        self._reject(before_access=False)
+    def test_cli_missing_denied_or_timed_out_fails_closed(self):
+        self.gh.return_value = None
+        self._invoke(json.dumps(BUILD), 'GitHub CLI')
+        self.check_output.assert_not_called()
+        self.gh.return_value = '/fixture/gh'
+        for error in [subprocess.CalledProcessError(1, 'gh', output=_result(), stderr=b'fixture'),
+                      subprocess.TimeoutExpired('gh', 120), PermissionError('fixture')]:
+            self.check_output.side_effect = error
+            self._invoke(json.dumps(BUILD), 'attestation verification failed')
+            self.assertFalse(Path(self.check_output.call_args_list[-1].kwargs['cwd']).exists())
