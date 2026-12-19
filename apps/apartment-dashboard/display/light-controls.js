@@ -253,6 +253,7 @@ export function lightControls(controls) {
             if (focused) row.focus({ preventScroll: true });
           }
 
+          if (!!profile !== !!next) row.lastElementChild.outerHTML = icon(next ? 'settings' : 'next');
           profile = next;
 
           if (!profile) return;
