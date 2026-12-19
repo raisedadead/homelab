@@ -34,7 +34,7 @@ use tokio::{
 use crate::{
     DATABASE, SOCKET,
     access::Access,
-    assets, authority, feed,
+    assets, authority, feed, ha_origin,
     package::{Object, valid_digest},
     server::{self, Clock, RateLimit, identified},
 };
@@ -68,20 +68,34 @@ struct Snapshot {
 
 type Records = watch::Receiver<Option<Snapshot>>;
 
+struct Embedded {
+    target: String,
+    csp: HeaderValue,
+}
+
 struct Lan {
     host: String,
     origin: String,
     csp: HeaderValue,
+    embedded: Option<Embedded>,
     clock: Arc<Clock>,
 }
 
 impl Lan {
-    fn new(origin: &str, clock: Arc<Clock>) -> Result<Self> {
-        let host = authority(origin)?;
+    fn new(origin: &str, host: &str, parent: Option<&str>, clock: Arc<Clock>) -> Result<Self> {
+        let embedded = if let Some(parent) = parent {
+            Some(Embedded {
+                target: format!("{CONTROL}?embedded={}", authority(parent)?),
+                csp: server::csp(host, parent, CONTROL)?,
+            })
+        } else {
+            None
+        };
         Ok(Self {
             host: host.into(),
             origin: origin.into(),
             csp: server::csp(host, "'none'", CONTROL)?,
+            embedded,
             clock,
         })
     }
@@ -103,8 +117,12 @@ fn classify<'a>(request: &'a Parts, lan: Option<&'a Lan>) -> Result<Route<'a>, S
         return Err(DENIED);
     }
     let path = request.uri.path_and_query().ok_or(DENIED)?.as_str();
-    if path == stream || request.headers.contains_key("upgrade") {
-        if path != stream || !server::valid_upgrade(&request.headers, origin) {
+    let stream = path == stream
+        || lan
+            .and_then(|lan| lan.embedded.as_ref())
+            .is_some_and(|embedded| path == embedded.target.as_str());
+    if stream || request.headers.contains_key("upgrade") {
+        if !stream || !server::valid_upgrade(&request.headers, origin) {
             return Err(DENIED);
         }
         let cookie = lan.and_then(|_| server::session(&request.headers));
@@ -123,18 +141,30 @@ async fn asset(
     lan: Option<&Lan>,
     access: &Arc<Access>,
 ) -> Result<Response, StatusCode> {
+    let mut embedded = None;
     let asset = match (lan, path) {
         (None, _) => assets::office(path),
         (Some(_), "/pair.js") => assets::get(path),
-        (Some(_), _) => match server::session(&request.headers) {
-            Some(secret) if identified(access, &Arc::from(secret)).await => assets::office(path),
+        (Some(lan), _) => match server::session(&request.headers) {
+            Some(secret) if identified(access, &Arc::from(secret)).await => {
+                if path == "/" {
+                    embedded = lan.embedded.as_ref().map(|embedded| &embedded.csp);
+                }
+                assets::office(path)
+            }
             _ if path == "/" => assets::get("/pair.html"),
             _ => return Err(StatusCode::UNAUTHORIZED),
         },
     };
     let (mime, body) = asset.ok_or(StatusCode::NOT_FOUND)?;
     let content_type = format!("{mime}; charset=utf-8");
-    Ok(([("content-type", content_type)], Bytes::from_static(body)).into_response())
+    let mut response = ([("content-type", content_type)], Bytes::from_static(body)).into_response();
+    if let Some(policy) = embedded {
+        response
+            .headers_mut()
+            .insert("content-security-policy", policy.clone());
+    }
+    Ok(response)
 }
 
 struct Office {
@@ -162,6 +192,9 @@ pub(super) async fn serve(revision: &str) -> Result<()> {
 }
 
 pub(super) async fn control(origin: &str, revision: &str) -> Result<()> {
+    let host = authority(origin)?;
+    let parent = ha_origin(host)?;
+    // Framing does not change the existing control grant scope.
     let scope = scope::load_control(revision, origin)?;
     feed::validate_token()?;
     let mut terminate = signal(SignalKind::terminate())?;
@@ -169,7 +202,7 @@ pub(super) async fn control(origin: &str, revision: &str) -> Result<()> {
         _ = terminate.recv() => return Ok(()),
         result = Clock::start() => Arc::new(result?),
     };
-    let lan = Lan::new(origin, clock)?;
+    let lan = Lan::new(origin, host, parent.as_deref(), clock)?;
     let (_lock, listener) = server::bind(Path::new(SOCKET)).await?;
     listen(listener, scope, Some(lan), terminate).await
 }
@@ -617,9 +650,23 @@ mod tests {
     use http_body_util::BodyExt;
     use std::{fs, os::unix::fs::PermissionsExt};
 
+    const CONTROL_ORIGIN: &str = "https://control.lan.test";
+    const HA_ORIGIN: &str = "https://ha.lan.test";
+
+    fn test_lan(parent: Option<&str>) -> Result<Lan> {
+        Lan::new(
+            CONTROL_ORIGIN,
+            authority(CONTROL_ORIGIN)?,
+            parent,
+            Arc::new(Clock::sample()),
+        )
+    }
+
     #[test]
     fn stream_requires_its_own_host_origin_and_exact_path() -> Result<()> {
-        let lan = Lan::new("https://control.lan.test", Arc::new(Clock::sample()))?;
+        let lan = test_lan(None)?;
+        let framed = test_lan(Some(HA_ORIGIN))?;
+        let rotated = test_lan(Some("https://ha-next.lan.test"))?;
         let upgrade = |path: &str, host: &str, origin: &str| {
             Request::get(path)
                 .header("host", host)
@@ -638,47 +685,119 @@ mod tests {
         let control = upgrade("/control", &lan.host, &lan.origin);
         assert!(matches!(classify(&local, None), Ok(Route::Stream(None))));
         assert!(classify(&control, None).is_err());
+        let embedded = upgrade("/control?embedded=ha.lan.test", &lan.host, &lan.origin);
+        let next = upgrade("/control?embedded=ha-next.lan.test", &lan.host, &lan.origin);
+        assert!(classify(&embedded, None).is_err());
+        assert!(classify(&embedded, Some(&lan)).is_err());
+        assert!(classify(&embedded, Some(&rotated)).is_err());
+        assert!(classify(&next, Some(&framed)).is_err());
+        for (request, lan) in [
+            (&control, &lan),
+            (&control, &framed),
+            (&control, &rotated),
+            (&embedded, &framed),
+            (&next, &rotated),
+        ] {
+            assert!(matches!(
+                classify(request, Some(lan)),
+                Ok(Route::Stream(Some(_)))
+            ));
+        }
+        let mut no_cookie = embedded;
+        no_cookie.headers.remove("cookie");
         assert!(matches!(
-            classify(&control, Some(&lan)),
-            Ok(Route::Stream(Some(_)))
+            classify(&no_cookie, Some(&framed)),
+            Ok(Route::Stream(None))
         ));
         for request in [
             local,
             upgrade("/office", &lan.host, &lan.origin),
             upgrade("/v1", &lan.host, &lan.origin),
             upgrade("/control?x", &lan.host, &lan.origin),
+            upgrade("/control?embedded=1", &lan.host, &lan.origin),
+            upgrade("/control?embedded=%68a.lan.test", &lan.host, &lan.origin),
+            upgrade("/control?embedded=HA.lan.test", &lan.host, &lan.origin),
+            upgrade("/control?embedded=ha.lan.test&x=1", &lan.host, &lan.origin),
+            upgrade("/control?embedded=ha.lan.test", &lan.host, HA_ORIGIN),
+            upgrade("/control?embedded=ha.lan.test", "ha.lan.test", &lan.origin),
             upgrade("/control", HOST, &lan.origin),
             upgrade("/control", &lan.host, ORIGIN),
             upgrade("/pair", &lan.host, &lan.origin),
         ] {
             assert!(classify(&request, Some(&lan)).is_err());
+            assert!(classify(&request, Some(&framed)).is_err());
         }
         Ok(())
     }
 
     #[tokio::test]
-    async fn revocation_returns_the_pairing_page_not_the_control_shell() -> Result<()> {
+    async fn only_the_authenticated_control_shell_can_be_framed() -> Result<()> {
         let dir = tempfile::tempdir()?;
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
         let access = Arc::new(Access::open(&dir.path().join("viewers"))?);
         access.bind(&"a".repeat(64))?;
-        let lan = Lan::new("https://control.lan.test", Arc::new(Clock::sample()))?;
+        let lan = test_lan(None)?;
+        let framed = test_lan(Some(HA_ORIGIN))?;
         let code = access.issue("desk", 60)?;
         let (secret, _) = access.redeem(&code)?.unwrap();
-        let (request, _) = Request::get("/")
+        let (paired, _) = Request::get("/")
             .header("host", &lan.host)
             .header("cookie", format!("__Host-display={secret}"))
             .body(())?
             .into_parts();
-        let root = || async {
-            let response = asset("/", &request, Some(&lan), &access).await.unwrap();
-            response.into_body().collect().await.unwrap().to_bytes()
-        };
-        assert_eq!(root().await, assets::office("/").unwrap().1);
+        let (anonymous, _) = Request::get("/")
+            .header("host", &lan.host)
+            .body(())?
+            .into_parts();
+        let mut root = asset("/", &paired, Some(&framed), &access).await.unwrap();
+        server::protect(&mut root, &framed.csp);
+        let expected = lan.csp.to_str()?.replace(
+            "frame-ancestors 'none'",
+            &format!("frame-ancestors {HA_ORIGIN}"),
+        );
+        assert_eq!(
+            root.headers()["content-security-policy"].to_str()?,
+            expected
+        );
+        assert!(!root.headers().contains_key("x-frame-options"));
+        assert_eq!(root.headers()["cache-control"], "no-store");
+        assert_eq!(
+            root.into_body().collect().await?.to_bytes(),
+            assets::office("/").unwrap().1
+        );
+
+        for (path, request, lan, body) in [
+            ("/", &paired, &lan, assets::office("/").unwrap().1),
+            (
+                "/",
+                &anonymous,
+                &framed,
+                assets::get("/pair.html").unwrap().1,
+            ),
+            (
+                "/office.js",
+                &paired,
+                &framed,
+                assets::office("/office.js").unwrap().1,
+            ),
+        ] {
+            let mut response = asset(path, request, Some(lan), &access).await.unwrap();
+            server::protect(&mut response, &lan.csp);
+            assert_eq!(response.headers()["x-frame-options"], "DENY");
+            assert_eq!(response.headers()["content-security-policy"], lan.csp);
+            assert_eq!(response.into_body().collect().await?.to_bytes(), body);
+        }
+
         access.revoke("desk")?;
-        assert_eq!(root().await, assets::get("/pair.html").unwrap().1);
+        let mut revoked = asset("/", &paired, Some(&framed), &access).await.unwrap();
+        server::protect(&mut revoked, &framed.csp);
+        assert_eq!(revoked.headers()["x-frame-options"], "DENY");
+        assert_eq!(
+            revoked.into_body().collect().await?.to_bytes(),
+            assets::get("/pair.html").unwrap().1
+        );
         assert!(matches!(
-            asset("/office.js", &request, Some(&lan), &access).await,
+            asset("/office.js", &paired, Some(&framed), &access).await,
             Err(StatusCode::UNAUTHORIZED)
         ));
         Ok(())

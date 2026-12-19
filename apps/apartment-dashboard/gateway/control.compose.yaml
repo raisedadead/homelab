@@ -18,6 +18,7 @@ services:
     network_mode: host
     environment:
       TIMESYNC_UID: ${TIMESYNC_UID:?verified host systemd-timesyncd marker UID}
+      DISPLAY_HA_ORIGIN: ${DISPLAY_HA_ORIGIN:-}
     command:
       - control
       - "${CONTROL_ORIGIN:?standalone HTTPS origin}"

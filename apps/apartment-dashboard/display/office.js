@@ -13,11 +13,22 @@ const connecting = document.querySelector('#connecting');
 const indicator = document.querySelector('#connection');
 const root = document.querySelector('#stage');
 const lan = location.protocol === 'https:';
+const embedded = self !== top;
+const controlPath = lan ? (embedded ? embeddedControlPath() : '/control') : null;
 const sessionKey = 'apartment-dashboard.office';
 const silence = 5000;
 const confirmationTime = 5000;
 let socket, timer, session, display;
 let delay = 1000;
+
+function embeddedControlPath() {
+  const ancestors = location.ancestorOrigins;
+  if (ancestors?.length !== 1 || !URL.canParse(ancestors[0])) return null;
+  const parent = new URL(ancestors[0]);
+  if (parent.protocol !== 'https:' || parent.port || parent.origin !== ancestors[0]) return null;
+  // Keep reconnects bound to the parent even if the gateway's framing policy changes.
+  return `/control?embedded=${parent.hostname}`;
+}
 
 function remember(value) {
   session = value;
@@ -288,7 +299,7 @@ function connect(pair) {
   clearTimeout(timer);
   form.hidden = true;
   if (!display) pairStatus.replaceChildren(connecting);
-  const channel = socket = new WebSocket(lan ? `wss://${location.host}/control` : 'ws://127.0.0.1:47821/office');
+  const channel = socket = new WebSocket(lan ? `wss://${location.host}${controlPath}` : 'ws://127.0.0.1:47821/office');
   timer = setTimeout(disconnected, 10_000);
   let initialized = false;
   if (!lan) channel.onopen = () => {
@@ -371,7 +382,8 @@ function setupOffice() {
   });
 }
 
-if (self === top && (lan || location.origin === 'http://127.0.0.1:47821')) {
+// The authenticated LAN shell's frame-ancestors policy gates embedding.
+if (controlPath || (!embedded && location.origin === 'http://127.0.0.1:47821')) {
   if (!lan) setupOffice();
   // Only native activations and committed changes can reach the live widgets.
   const lightAction = '[data-power], [data-room-power], [data-pin], [data-setting], [data-swatch]';
