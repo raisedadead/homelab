@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>Office display</title>
+  <title>Apartment Dashboard</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/view.css">
   <link rel="stylesheet" href="/light-controls.css">
@@ -13,7 +13,7 @@
 </head>
 <body>
   <main id="pairing">
-    <h1>Pair Office display</h1>
+    <h1>Apartment Dashboard</h1>
     <form hidden method="post">
       <label for="code">Pairing code</label>
       <input id="code" type="password" autocomplete="one-time-code" maxlength="22" pattern="[a-zA-Z0-9_\-]{22}"
@@ -26,7 +26,7 @@
       </button>
     </form>
     <output id="pair-status" aria-live="polite"></output>
-    <noscript>JavaScript is required to pair this display.</noscript>
+    <noscript>Turn on JavaScript to use this display.</noscript>
   </main>
   <output id="connection" aria-live="polite" aria-atomic="true" hidden>
     <progress id="connecting" aria-label="Connecting"></progress>

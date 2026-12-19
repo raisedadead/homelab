@@ -5,7 +5,10 @@ use std::{
     io::ErrorKind,
     os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -35,6 +38,7 @@ use tokio::{
 use crate::{DATABASE, SOCKET, access::Access, assets, authority, feed, ha_origin, hex, package};
 
 const SECOND: Duration = Duration::from_secs(1);
+const SYNC_MARKER: &str = "/run/systemd/timesync/synchronized";
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
 const UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
@@ -59,16 +63,46 @@ impl RateLimit {
     }
 }
 
-struct Clock {
+pub(super) struct Clock {
     wall: SystemTime,
     monotonic: Instant,
+    blocked: AtomicBool,
 }
 
 impl Clock {
-    fn stable(&self) -> bool {
-        self.wall
+    pub(super) async fn start() -> Result<Self> {
+        timeout(60 * SECOND, wait_for_sync(Path::new(SYNC_MARKER))).await??;
+        Ok(Self::sample())
+    }
+
+    pub(super) fn sample() -> Self {
+        Self {
+            wall: SystemTime::now(),
+            monotonic: Instant::now(),
+            blocked: AtomicBool::new(false),
+        }
+    }
+
+    pub(super) fn stable(&self) -> bool {
+        if !self
+            .wall
             .elapsed()
             .is_ok_and(|elapsed| elapsed.abs_diff(self.monotonic.elapsed()) < 30 * SECOND)
+        {
+            self.blocked.store(true, Ordering::Relaxed);
+        }
+        !self.blocked.load(Ordering::Relaxed)
+    }
+
+    pub(super) async fn monitor(&self) -> Result<()> {
+        loop {
+            sleep(15 * SECOND).await;
+            ensure!(self.stable(), "gateway clock stepped");
+            if let Err(err) = synchronized(Path::new(SYNC_MARKER)) {
+                self.blocked.store(true, Ordering::Relaxed);
+                return Err(err.context("untrusted clock sync marker"));
+            }
+        }
     }
 }
 
@@ -102,7 +136,7 @@ fn synchronized(marker: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn bind(path: &Path) -> Result<(File, UnixListener)> {
+pub(super) async fn bind(path: &Path) -> Result<(File, UnixListener)> {
     let dir = path.parent().context("missing directory")?;
     ensure!(dir.canonicalize()? == dir);
     let lock = File::options()
@@ -142,10 +176,10 @@ fn policy(origin: &str, revision: &str, parent: Option<&str>) -> String {
     hex(&hash.finalize())
 }
 
-fn csp(host: &str, ancestor: &str) -> Result<HeaderValue> {
+pub(super) fn csp(host: &str, ancestor: &str, stream: &str) -> Result<HeaderValue> {
     let policy = format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data:; connect-src 'self' wss://{host}/v1; \
+         img-src 'self' data:; connect-src 'self' wss://{host}{stream}; \
          frame-ancestors {ancestor}; base-uri 'none'; form-action 'none'; object-src 'none'"
     );
     Ok(policy.parse()?)
@@ -154,15 +188,10 @@ fn csp(host: &str, ancestor: &str) -> Result<HeaderValue> {
 pub async fn serve(origin: &str, revision: &str) -> Result<()> {
     let host = authority(origin)?;
     let parent = ha_origin(host)?;
-    let marker = Path::new("/run/systemd/timesync/synchronized");
     let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
+    let clock = tokio::select! {
         _ = terminate.recv() => return Ok(()),
-        result = timeout(60 * SECOND, wait_for_sync(marker)) => result??,
-    }
-    let clock = Clock {
-        wall: SystemTime::now(),
-        monotonic: Instant::now(),
+        result = Clock::start() => Arc::new(result?),
     };
     let package = package::load(Path::new("/package"), revision)?;
     feed::validate_token()?;
@@ -174,8 +203,8 @@ pub async fn serve(origin: &str, revision: &str) -> Result<()> {
         origin: origin.into(),
         host: host.into(),
         clock,
-        csp: csp(host, "'none'")?,
-        embedded: parent.as_deref().map(|p| csp(host, p)).transpose()?,
+        csp: csp(host, "'none'", "/v1")?,
+        embedded: parent.as_deref().map(|p| csp(host, p, "/v1")).transpose()?,
         roster: package.roster.into(),
         plan: package.plan.into(),
         access: Arc::new(access),
@@ -189,20 +218,14 @@ pub async fn serve(origin: &str, revision: &str) -> Result<()> {
         _ = worker => bail!("subscription stopped"),
         _ = listen(listener, move |request| state.clone().respond(request)) => bail!("listener stopped"),
         _ = terminate.recv() => Ok(()),
-        result = async {
-            loop {
-                sleep(15 * SECOND).await;
-                ensure!(gateway.clock.stable());
-                synchronized(marker)?;
-            }
-        } => result,
+        result = gateway.clock.monitor() => result,
     }
 }
 
 struct Gateway {
     origin: String,
     host: String,
-    clock: Clock,
+    clock: Arc<Clock>,
     csp: HeaderValue,
     embedded: Option<HeaderValue>,
     roster: Bytes,
@@ -253,7 +276,7 @@ fn token(value: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn session(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn session(headers: &HeaderMap) -> Option<&str> {
     let mut found = None;
     for line in headers.get_all("cookie") {
         for field in line.to_str().ok()?.split(';') {
@@ -319,6 +342,40 @@ pub(super) async fn identified(access: &Arc<Access>, secret: &Arc<str>) -> bool 
     )
 }
 
+pub(super) async fn enroll(
+    access: &Arc<Access>,
+    clock: &Arc<Clock>,
+    attempts: &RateLimit,
+    headers: &HeaderMap,
+) -> Result<Response, StatusCode> {
+    let code = single(headers, "authorization")
+        .and_then(|s| s.strip_prefix("Pair "))
+        .ok_or(DENIED)?;
+    if single(headers, "sec-fetch-site") != Some("same-origin") || !token(code, 22) {
+        return Err(DENIED);
+    }
+    attempts.admit(10, 60 * SECOND)?;
+    let access = access.clone();
+    let gate = clock.clone();
+    let code = code.to_owned();
+    let (secret, max_age) = spawn_blocking(move || {
+        if gate.stable() {
+            access.redeem(&code)
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+    .map_err(|_| UNAVAILABLE)?
+    .filter(|_| clock.stable())
+    .ok_or(DENIED)?;
+    let cookie = format!(
+        "__Host-display={secret}; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age={max_age}"
+    );
+    Ok(([("set-cookie", cookie)], "Paired").into_response())
+}
+
 impl Gateway {
     async fn respond(self: Arc<Self>, request: Request<Incoming>) -> Result<Response, Infallible> {
         let (mut parts, _) = request.into_parts();
@@ -373,7 +430,7 @@ impl Gateway {
             ));
         }
         if path == "/pair" {
-            return self.enroll(headers).await;
+            return enroll(&self.access, &self.clock, &self.attempts, headers).await;
         }
         let paired = match (path, session(headers)) {
             ("/pair.js", _) | (_, None) => false,
@@ -409,27 +466,6 @@ impl Gateway {
 
     async fn authenticated(&self, secret: &Arc<str>) -> bool {
         identified(&self.access, secret).await && self.clock.stable()
-    }
-
-    async fn enroll(&self, headers: &HeaderMap) -> Result<Response, StatusCode> {
-        let code = single(headers, "authorization")
-            .and_then(|s| s.strip_prefix("Pair "))
-            .ok_or(DENIED)?;
-        if single(headers, "sec-fetch-site") != Some("same-origin") || !token(code, 22) {
-            return Err(DENIED);
-        }
-        self.attempts.admit(10, 60 * SECOND)?;
-        let access = self.access.clone();
-        let code = code.to_owned();
-        let (secret, max_age) = spawn_blocking(move || access.redeem(&code))
-            .await
-            .map_err(|_| UNAVAILABLE)?
-            .map_err(|_| UNAVAILABLE)?
-            .ok_or(DENIED)?;
-        let cookie = format!(
-            "__Host-display={secret}; Secure; HttpOnly; Path=/; SameSite=Strict; Max-Age={max_age}"
-        );
-        Ok(([("set-cookie", cookie)], "Paired").into_response())
     }
 
     async fn stream(&self, mut socket: WebSocket, secret: Arc<str>) {
@@ -596,13 +632,14 @@ mod tests {
             SystemTime::now() - 60 * SECOND,
             SystemTime::now() + 60 * SECOND,
         ] {
-            assert!(
-                !Clock {
-                    wall,
-                    monotonic: Instant::now()
-                }
-                .stable()
-            );
+            let mut clock = Clock {
+                wall,
+                ..Clock::sample()
+            };
+            assert!(!clock.stable());
+            clock.wall = SystemTime::now();
+            clock.monotonic = Instant::now();
+            assert!(!clock.stable());
         }
     }
 }

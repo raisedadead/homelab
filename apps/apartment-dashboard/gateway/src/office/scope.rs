@@ -1,4 +1,4 @@
-//! Project a verified lights package onto one explicitly selected room.
+//! Bind verified display lights to their privately configured areas.
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -27,6 +27,19 @@ pub(super) struct Target {
     pub registry_sha256: String,
     pub audio: bool,
     pub area: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    rooms: Vec<Object<RoomArea>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoomArea {
+    room: String,
+    area: String,
 }
 
 #[derive(Deserialize)]
@@ -77,15 +90,94 @@ pub(super) fn load(revision: &str) -> Result<Scope> {
         .map_err(|_| anyhow!("invalid private Office scope"))
 }
 
+fn valid_area(area: &str) -> bool {
+    (1..=128).contains(&area.len())
+        && area
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn control_areas(rooms: &[Value], bytes: &[u8]) -> Result<HashMap<String, String>> {
+    let Object(config): Object<Control> = serde_json::from_slice(bytes)?;
+    ensure!(config.rooms.len() == rooms.len());
+    let mut areas = HashMap::with_capacity(rooms.len());
+    for Object(entry) in config.rooms {
+        ensure!(areas.insert(entry.room, entry.area).is_none());
+    }
+    let mut used = HashSet::with_capacity(rooms.len());
+    for room in rooms {
+        let id = room["id"].as_str().context("room")?;
+        let area = areas.get(id).context("missing area")?;
+        ensure!(valid_area(area) && used.insert(area));
+    }
+    Ok(areas)
+}
+
+fn control_policy(revision: &str, origin: &str, bytes: &[u8]) -> String {
+    // The HTTPS origin cannot contain NUL and the verified revision is fixed-width.
+    let policy = Sha256::new()
+        .chain_update(b"apartment-gateway:control:v1\0")
+        .chain_update(origin)
+        .chain_update(b"\0")
+        .chain_update(revision)
+        .chain_update(bytes)
+        .finalize();
+    crate::hex(&policy)
+}
+
+pub(super) fn load_control(revision: &str, origin: &str) -> Result<Scope> {
+    let package = package::load(Path::new("/package"), revision)?;
+    let roster: Value = serde_json::from_slice(&package.roster)?;
+    let rooms = roster["rooms"].as_array().context("rooms")?;
+    let (areas, policy) = read_config(Path::new("/run/private/control.json"))
+        .and_then(|bytes| {
+            Ok((
+                control_areas(rooms, &bytes)?,
+                control_policy(revision, origin, &bytes),
+            ))
+        })
+        .map_err(|_| anyhow!("invalid private control scope"))?;
+    let devices = roster["devices"].as_array().context("devices")?;
+    let mut targets = Vec::with_capacity(devices.len());
+    bind_lights(&mut targets, devices, package.bindings, |device| {
+        let room = device["room"].as_str().context("room")?;
+        areas.get(room).map(String::as_str).context("area")
+    })?;
+    Ok(Scope {
+        roster,
+        plan: package.plan,
+        policy,
+        targets,
+    })
+}
+
+// Preserve reviewed device order, including lights with no pin. Bind by ID, not position.
+fn bind_lights<'a>(
+    targets: &mut Vec<Target>,
+    devices: &[Value],
+    bindings: HashMap<String, String>,
+    area: impl Fn(&Value) -> Result<&'a str>,
+) -> Result<()> {
+    let mut hashes: HashMap<_, _> = bindings
+        .into_iter()
+        .map(|(digest, id)| (id, digest))
+        .collect();
+    for device in devices {
+        let key = device["id"].as_str().context("display key")?;
+        let (id, registry_sha256) = hashes.remove_entry(key).context("binding")?;
+        targets.push(Target {
+            id,
+            registry_sha256,
+            audio: false,
+            area: area(device)?.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn project(package: Package, revision: &str, bytes: &[u8]) -> Result<Scope> {
     let Object(config): Object<Config> = serde_json::from_slice(bytes)?;
-    ensure!(
-        (1..=128).contains(&config.area.len())
-            && config
-                .area
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    );
+    ensure!(valid_area(&config.area));
     let mut roster: Value = serde_json::from_slice(&package.roster)?;
     let rooms = roster["rooms"].as_array_mut().context("rooms")?;
     rooms.retain(|room| room["id"] == config.room);
@@ -94,23 +186,13 @@ fn project(package: Package, revision: &str, bytes: &[u8]) -> Result<Scope> {
     devices.retain(|device| device["room"] == config.room);
     ensure!(!devices.is_empty());
 
-    // Preserve reviewed device order, including lights with no pin. Bind by ID, not position.
-    let mut hashes: HashMap<_, _> = package
-        .bindings
-        .into_iter()
-        .map(|(digest, id)| (id, digest))
-        .collect();
     let mut targets = Vec::with_capacity(devices.len() + usize::from(config.speaker.is_some()));
-    for device in devices.iter() {
-        let key = device["id"].as_str().context("display key")?;
-        let (id, registry_sha256) = hashes.remove_entry(key).context("binding")?;
-        targets.push(Target {
-            id,
-            registry_sha256,
-            audio: false,
-            area: config.area.clone(),
-        });
-    }
+    bind_lights(
+        &mut targets,
+        devices,
+        package.bindings,
+        |_| Ok(&config.area),
+    )?;
     if let Some(speaker) = config.speaker {
         ensure!(package::label(&speaker.name) && package::valid_digest(&speaker.registry_sha256));
         let id = format!("d{}", &speaker.registry_sha256[..12]);
@@ -156,6 +238,45 @@ fn project(package: Package, revision: &str, bytes: &[u8]) -> Result<Scope> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn control_requires_exactly_one_distinct_area_per_reviewed_room() -> Result<()> {
+        let rooms = [json!({"id":"a"}), json!({"id":"b"})];
+        let policy = br#"{"rooms":[{"room":"b","area":"east-2"},{"room":"a","area":"west_1"}]}"#;
+        let areas = control_areas(&rooms, policy)?;
+        assert_eq!(areas["a"], "west_1");
+        assert_eq!(areas["b"], "east-2");
+        for invalid in [
+            r#"{"rooms":[{"room":"a","area":"x"}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"c","area":"y"}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"a","area":"y"}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"b","area":"x"}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"b","area":" "}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},["b","y"]]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"b","area":"y","speaker":null}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"b","area":"y","area":"z"}]}"#,
+            r#"{"rooms":[{"room":"a","area":"x"},{"room":"b","area":"y"}],"devices":[]}"#,
+        ] {
+            assert!(
+                control_areas(&rooms, invalid.as_bytes()).is_err(),
+                "{invalid}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn control_pairing_binds_origin_revision_and_exact_bytes() {
+        let origin = "https://control.example";
+        let revision = "1".repeat(64);
+        let policy = control_policy(&revision, origin, b"{}");
+        assert_ne!(
+            policy,
+            control_policy(&revision, "https://control.example:8443", b"{}")
+        );
+        assert_ne!(policy, control_policy(&"2".repeat(64), origin, b"{}"));
+        assert_ne!(policy, control_policy(&revision, origin, b"{}\n"));
+    }
 
     fn package() -> Package {
         let triangle = json!([[[0, 0], [0, 1], [1, 1]]]);

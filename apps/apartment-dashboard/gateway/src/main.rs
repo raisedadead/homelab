@@ -75,7 +75,9 @@ async fn run() -> Result<()> {
     match args.as_slice() {
         [cmd, origin, revision] if cmd == "serve" => server::serve(origin, revision).await,
         [cmd, revision] if cmd == "office" => office::serve(revision).await,
-        [cmd] if cmd == "office-health" => office::health().await,
+        [cmd] if cmd == "office-health" => office::health(None).await,
+        [cmd, origin, revision] if cmd == "control" => office::control(origin, revision).await,
+        [cmd, origin] if cmd == "control-health" => office::health(Some(origin)).await,
         [cmd, origin] if matches!(cmd.as_str(), "health" | "ready") => {
             probe::check(origin, cmd == "ready").await
         }

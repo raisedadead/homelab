@@ -1,6 +1,17 @@
 # Apartment dashboard
 
-Office controls selected lights through Home Assistant. One Docker Compose service stays on the Pi, listening only on loopback. The laptop opens Ego through an SSH tunnel; it never hosts the app. The editable [Home Assistant dashboard](../../docs/runbooks/home-display.md#work-from-the-mac) remains a separate fallback. Homebridge and Apple Home stay in place.
+The dashboard offers standalone LAN HTTPS controls for all rooms in an approved display package, or a separate Office-only workflow over SSH. The [read-only viewer](#protected-read-only-viewer) cannot send light commands. The editable [Home Assistant dashboard](../../docs/runbooks/home-display.md#work-from-the-mac) remains a separate fallback. Homebridge and Apple Home stay in place.
+
+## All-room controls on the LAN
+
+**Operator only, after separate approval of the installation, LAN access and viewers.** Use [control.compose.yaml](gateway/control.compose.yaml) with a verified ARM64 release that supports `control`. This is not the Office or read-only installation.
+
+1. Stage the approved immutable **live v1** package and a private `control.json` using the [mapping contract](gateway/src/office/scope.rs). Its `rooms` array needs exactly one `{ "room": …, "area": … }` entry per package room, including rooms without pins. Use the exact package room ID and a distinct, independently verified HA `area_id` for each; never infer IDs from labels. Review every bound light, including unplaced lights, against its HA registry record and effective area. Keep the package and mapping out of Git.
+2. Use a dedicated local-only, non-owner, non-admin HA account with the needed registry access and light permissions. Its token may authorize more than the dashboard does; the gateway limits the targets. Keep it in the server-only `/run/private/token` file, not in Caddy, browsers, environment variables or logs. The gateway uses host networking to reach HA on IPv4 loopback, not to serve the dashboard. Pre-create the private Compose mounts with owner `10001:10001`, directories `0700` and input files `0400`; keep `/state` persistent and writable by the gateway and the socket directory writable, both separate from other installations. Before Docker starts the gateway, the host must provide the `/run/systemd/timesync` directory and `TIMESYNC_UID` must match the verified numeric owner of its `synchronized` marker, which the gateway waits for on every boot. With synchronized clocks and the verified image staged locally, set `CONTROL_IMAGE_SHA256` to the manifest digest without its prefix, `CONTROL_REVISION` to the approved package digest and `CONTROL_ORIGIN` to the exact `https://` origin (lowercase DNS name, default port, no path or trailing slash). Start with `docker compose -f control.compose.yaml up -d --pull never --no-build --wait`. Its `control-health` check probes the private socket only, not Caddy, HA or any light.
+3. Run Caddy in a **separate LAN-only project**. Serve only the exact HTTPS hostname to the approved LAN clients, with no public listener or forwarded port. Mount only the private socket directory read-only for the upstream `unix//run/lan/display.sock`; run Caddy as `10001:10001` to reach the `0600` socket without relaxing its permissions. Proxy plain HTTP/1.1 upstream with the exact `Host` and original `Origin`, passing through pairing headers, cookies and the WebSocket upgrade on `/control`. Reject client-supplied forwarding headers and do not log requests. Install and trust the private CA certificate on each viewer device or browser as required; never bypass certificate errors or distribute the CA private key.
+4. Open the exact HTTPS URL directly; HA Webpage and all other framing are denied. Follow the [per-browser pairing commands](#protected-read-only-viewer) with `CONTAINER=apartment-control`: one opaque viewer ID per browser profile, a one-use code valid for five minutes, and a grant of at most 30 days. Only a paired browser can view or control lights. Access also ends after 12 hours idle. Use `status` to inspect grants and `revoke` to cancel a viewer’s pending code and session; closing the tab does not revoke either. Pair again after an origin, package or mapping change.
+
+Choose a room from the floor plan. Tap a light pin or list entry to open its controls, or hold a pin for at least half a second and release to toggle its light. Use individual power or room power for available lights; turn a light on before adjusting supported brightness, white temperature (Kelvin) or RGB. Speakers are not included. Stale or unavailable does not mean off: check fresh readings and room results, especially after a reconnect. An acknowledgement does not confirm the light changed.
 
 ## Office on a Mac
 
@@ -55,7 +66,7 @@ Only the operator tests physical lights. Confirm the intended devices and fresh 
 
 ## Other workflows
 
-The remaining sections cover layout authoring, legacy viewers, development and prototypes. None is an Office installation step. See the [operator runbook](../../docs/runbooks/home-display.md) for backups, the separate Mac monitor and frame recovery.
+The remaining sections cover layout authoring, legacy viewers, development and prototypes. None installs Office or all-room controls. See the [operator runbook](../../docs/runbooks/home-display.md) for backups, the separate Mac monitor and frame recovery.
 
 ## Edit a private display
 
@@ -168,7 +179,7 @@ The containers use a read-only clock marker from `systemd-timesyncd`. Set `TIMES
 
 ### Release the LAN gateway
 
-Use the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) for approval, publication and verification. The following local checks and read-only rollout exercises do not publish or deploy Office.
+Use the [gateway release runbook](../../docs/runbooks/home-display.md#release-the-lan-gateway) for approval, publication and verification. The following local checks and read-only rollout exercises do not publish or deploy either control mode.
 
 From this directory, `python3 -B -m unittest discover -s gateway/ci -p 'test_*.py'` checks release policy without registry access. For a local Trivy scan of an existing image archive, use `.venv/bin/python -B -m gateway.ci.scan ARCHIVE SBOM` with a current cached vulnerability database and the matching `gateway/Cargo.lock`. The SBOM must show the required Rust crates at their locked versions. This does not publish or attest a release.
 

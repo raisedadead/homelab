@@ -1,0 +1,59 @@
+# Stage the verified ARM64 image, complete package and private inputs first.
+name: apartment-control
+services:
+  control:
+    container_name: apartment-control
+    platform: linux/arm64
+    image: ghcr.io/raisedadead/apartment-gateway@sha256:${CONTROL_IMAGE_SHA256:?approved ARM64 manifest SHA256 without prefix}
+    pull_policy: never
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    # Host loopback is for HA. Caddy connects only through the Unix socket.
+    network_mode: host
+    environment:
+      TIMESYNC_UID: ${TIMESYNC_UID:?verified host systemd-timesyncd marker UID}
+    command:
+      - control
+      - "${CONTROL_ORIGIN:?standalone HTTPS origin}"
+      - "${CONTROL_REVISION:?approved live package revision}"
+    volumes:
+      - type: bind
+        source: /run/systemd/timesync
+        target: /run/systemd/timesync
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-control/package
+        target: /package
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-control/control.json
+        target: /run/private/control.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-control/token
+        target: /run/private/token
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /var/lib/apartment-control/state
+        target: /state
+        bind: {create_host_path: false}
+      # Pre-create as 10001:10001, mode 0700.
+      - type: bind
+        source: /var/lib/apartment-control/socket
+        target: /run/lan
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, /gateway, control-health, "${CONTROL_ORIGIN:?standalone HTTPS origin}"]
+      interval: 30s
+      timeout: 4s
+      retries: 3

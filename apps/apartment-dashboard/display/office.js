@@ -12,6 +12,7 @@ const pairStatus = pairing.querySelector('#pair-status');
 const connecting = document.querySelector('#connecting');
 const indicator = document.querySelector('#connection');
 const root = document.querySelector('#stage');
+const lan = location.protocol === 'https:';
 const sessionKey = 'apartment-dashboard.office';
 const silence = 5000;
 const confirmationTime = 5000;
@@ -70,7 +71,8 @@ function message(state, feedback) {
   return feedback ? `${offline} ${feedback}` : offline;
 }
 
-function dashboard(roster, plan) {
+function dashboard(roster, plan, manifest) {
+  let activeRoom;
   const items = new Map();
   const requests = new Map();
   const weather = element('span', 'weather');
@@ -82,7 +84,8 @@ function dashboard(roster, plan) {
     return device.profile;
   };
   const pending = device => !!device.request;
-  const available = device => !!capabilities(device) && !pending(device) && !document.hidden &&
+  const inRoom = device => !activeRoom || device.room === activeRoom;
+  const available = device => inRoom(device) && !!capabilities(device) && !pending(device) && !document.hidden &&
     socket?.readyState === WebSocket.OPEN && performance.now() < freshUntil;
 
   function updateWeather(reading) {
@@ -162,7 +165,9 @@ function dashboard(roster, plan) {
     requiresPower: true,
     capabilities, available, pending,
     send: (device, change) => send([device], change),
-    room: (lights, on) => send(lights, { on }),
+    room(lights, on) {
+      if (activeRoom && lights.every(inRoom)) send(lights, { on });
+    },
   });
   const render = createView(root, roster, plan, {
     ...controls,
@@ -171,7 +176,8 @@ function dashboard(roster, plan) {
       items.set(item.device.id, item);
       return controls.row(item);
     },
-    select({ view, node }) {
+    select({ view, node, id }) {
+      activeRoom = view === 'plan' ? id : undefined;
       // A modal makes the rest of the document inert. Keep one live region.
       if (view === 'device') node.querySelector('.card-header').after(indicator);
       else if (view === 'overview') node.querySelector('.tools').append(indicator);
@@ -199,6 +205,7 @@ function dashboard(roster, plan) {
 
   return {
     lost,
+    matchesLayout: (nextPlan, nextManifest) => nextPlan === plan && nextManifest === manifest,
     destroy() {
       for (const request of requests.values()) clearTimeout(request.timer);
       render.destroy();
@@ -256,6 +263,10 @@ function clear() {
 
 function endSession(reason = 'Invalid response. Pair again.') {
   clear();
+  if (lan) {
+    label(pairStatus, 'Invalid response. Reload the display.');
+    return;
+  }
   remember(null);
   form.hidden = false;
   label(pairStatus, reason);
@@ -265,9 +276,9 @@ function endSession(reason = 'Invalid response. Pair again.') {
 function disconnected() {
   detach();
   display?.lost();
-  label(pairStatus, 'Office display offline.');
-  form.hidden = !!session;
-  if (!session) return code.focus();
+  label(pairStatus, lan ? 'Display offline. Reconnecting…' : 'Office display offline.');
+  form.hidden = lan || !!session;
+  if (!form.hidden) return code.focus();
   // Only the session can reconnect. Pairing codes and commands are never replayed.
   timer = setTimeout(resume, delay);
   delay = Math.min(delay * 2, 30_000);
@@ -277,15 +288,21 @@ function connect(pair) {
   clearTimeout(timer);
   form.hidden = true;
   if (!display) pairStatus.replaceChildren(connecting);
-  const channel = socket = new WebSocket('ws://127.0.0.1:47821/office');
+  const channel = socket = new WebSocket(lan ? `wss://${location.host}/control` : 'ws://127.0.0.1:47821/office');
   timer = setTimeout(disconnected, 10_000);
   let initialized = false;
-  channel.onopen = () => {
+  if (!lan) channel.onopen = () => {
     channel.send(JSON.stringify(pair ? { pair } : { session }));
     pair = null;
   };
-  channel.onclose = event => event.code === 4403 ? endSession('Access denied. Request a new code.') : disconnected();
+  channel.onclose = event => {
+    if (event.code !== 4403) return disconnected();
+    if (!lan) return endSession('Access denied. Request a new code.');
+    clear();
+    location.replace('/');
+  };
   channel.onmessage = event => {
+    if (document.hidden) return clear();
     let frame;
     try {
       frame = JSON.parse(event.data);
@@ -295,17 +312,26 @@ function connect(pair) {
     }
     if (!initialized) {
       const roster = parseRoster(frame?.roster);
-      if (frame?.type !== 'init' || !roster || roster.rooms.length !== 1 ||
-          typeof frame.session !== 'string' || !frame.session ||
+      if (frame?.type !== 'init' || !roster ||
           typeof frame.plan !== 'string' || !frame.plan.startsWith('data:image/svg+xml;base64,')) return endSession();
+      if (lan) {
+        if ('session' in frame) return endSession();
+      } else {
+        if (roster.rooms.length !== 1 || typeof frame.session !== 'string' || !frame.session) return endSession();
+        remember(frame.session);
+      }
       initialized = true;
-      remember(frame.session);
+      const manifest = JSON.stringify(frame.roster);
+      if (display && !display.matchesLayout(frame.plan, manifest)) {
+        display.destroy();
+        display = null;
+      }
       pairing.hidden = true;
       root.hidden = indicator.hidden = false;
       if (!display) {
         indicator.dataset.state = 'connecting';
         indicator.replaceChildren(connecting);
-        display = dashboard(roster, frame.plan);
+        display = dashboard(roster, frame.plan, manifest);
       }
     } else if (frame?.type === 'result') {
       const { requestId, status } = frame;
@@ -326,11 +352,13 @@ function connect(pair) {
 
 function resume() {
   if (document.hidden || socket) return;
-  if (session) connect();
+  if (lan || session) connect();
   else form.hidden = false;
 }
 
-if (self === top && location.origin === 'http://127.0.0.1:47821') {
+function setupOffice() {
+  document.title = 'Office display';
+  label(pairing.querySelector('h1'), 'Pair Office display');
   try {
     session = sessionStorage.getItem(sessionKey);
   } catch (error) {
@@ -341,6 +369,10 @@ if (self === top && location.origin === 'http://127.0.0.1:47821') {
     if (event.isTrusted && !socket && !document.hidden) connect(code.value);
     form.reset();
   });
+}
+
+if (self === top && (lan || location.origin === 'http://127.0.0.1:47821')) {
+  if (!lan) setupOffice();
   // Only native activations and committed changes can reach the live widgets.
   const lightAction = '[data-power], [data-room-power], [data-pin], [data-setting], [data-swatch]';
   for (const type of ['click', 'input', 'change', 'keydown']) {
@@ -355,4 +387,4 @@ if (self === top && location.origin === 'http://127.0.0.1:47821') {
   window.addEventListener('pageshow', resume);
   document.addEventListener('visibilitychange', () => document.hidden ? clear() : resume());
   resume();
-} else label(pairStatus, 'Open the Office display directly.');
+} else label(pairStatus, 'Open the display directly.');

@@ -1,9 +1,8 @@
-//! A separate loopback endpoint. Neither the read-only listener nor its cookies
-//! can authorize a control session.
+//! Loopback Office and paired LAN control share a stream, not credentials.
 mod home;
 mod scope;
 
-use std::{convert::Infallible, path::Path, sync::Arc, time::Duration};
+use std::{convert::Infallible, future::pending, path::Path, sync::Arc, time::Duration};
 
 use anyhow::{Result, bail, ensure};
 use axum::{
@@ -14,6 +13,7 @@ use axum::{
     },
     http::{HeaderValue, Request, StatusCode, request::Parts},
     response::{IntoResponse, Response},
+    serve::Listener,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{StreamExt, stream::FuturesUnordered};
@@ -23,29 +23,31 @@ use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
-    net::{TcpListener, TcpStream},
-    signal::unix::{SignalKind, signal},
+    io::{AsyncRead, AsyncWrite},
+    net::{TcpListener, TcpStream, UnixStream},
+    signal::unix::{Signal, SignalKind, signal},
     sync::{Semaphore, SemaphorePermit, watch},
     task::spawn_blocking,
     time::{Instant, MissedTickBehavior, interval, timeout},
 };
 
 use crate::{
-    DATABASE,
+    DATABASE, SOCKET,
     access::Access,
-    assets, feed,
+    assets, authority, feed,
     package::{Object, valid_digest},
-    server::{self, RateLimit, identified},
+    server::{self, Clock, RateLimit, identified},
 };
 use scope::Target;
 
 const HOST: &str = "127.0.0.1:47821";
 const ORIGIN: &str = "http://127.0.0.1:47821";
+const CONTROL: &str = "/control";
 const SECOND: Duration = Duration::from_secs(1);
 const LEASE_MS: u64 = 5_000;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
-const CSP: HeaderValue = HeaderValue::from_static(
+static CSP: HeaderValue = HeaderValue::from_static(
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
      img-src 'self' data:; connect-src ws://127.0.0.1:47821/office; \
      frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
@@ -66,7 +68,77 @@ struct Snapshot {
 
 type Records = watch::Receiver<Option<Snapshot>>;
 
+struct Lan {
+    host: String,
+    origin: String,
+    csp: HeaderValue,
+    clock: Arc<Clock>,
+}
+
+impl Lan {
+    fn new(origin: &str, clock: Arc<Clock>) -> Result<Self> {
+        let host = authority(origin)?;
+        Ok(Self {
+            host: host.into(),
+            origin: origin.into(),
+            csp: server::csp(host, "'none'", CONTROL)?,
+            clock,
+        })
+    }
+}
+
+enum Route<'a> {
+    Stream(Option<&'a str>),
+    Health,
+    Pair(&'a Lan),
+    Asset(&'a str),
+}
+
+fn classify<'a>(request: &'a Parts, lan: Option<&'a Lan>) -> Result<Route<'a>, StatusCode> {
+    let (host, origin, stream) = match lan {
+        Some(lan) => (lan.host.as_str(), lan.origin.as_str(), CONTROL),
+        None => (HOST, ORIGIN, "/office"),
+    };
+    if !server::valid_request(request, host, origin) {
+        return Err(DENIED);
+    }
+    let path = request.uri.path_and_query().ok_or(DENIED)?.as_str();
+    if path == stream || request.headers.contains_key("upgrade") {
+        if path != stream || !server::valid_upgrade(&request.headers, origin) {
+            return Err(DENIED);
+        }
+        let cookie = lan.and_then(|_| server::session(&request.headers));
+        return Ok(Route::Stream(cookie));
+    }
+    Ok(match (path, lan) {
+        ("/health", _) => Route::Health,
+        ("/pair", Some(lan)) => Route::Pair(lan),
+        _ => Route::Asset(path),
+    })
+}
+
+async fn asset(
+    path: &str,
+    request: &Parts,
+    lan: Option<&Lan>,
+    access: &Arc<Access>,
+) -> Result<Response, StatusCode> {
+    let asset = match (lan, path) {
+        (None, _) => assets::office(path),
+        (Some(_), "/pair.js") => assets::get(path),
+        (Some(_), _) => match server::session(&request.headers) {
+            Some(secret) if identified(access, &Arc::from(secret)).await => assets::office(path),
+            _ if path == "/" => assets::get("/pair.html"),
+            _ => return Err(StatusCode::UNAUTHORIZED),
+        },
+    };
+    let (mime, body) = asset.ok_or(StatusCode::NOT_FOUND)?;
+    let content_type = format!("{mime}; charset=utf-8");
+    Ok(([("content-type", content_type)], Bytes::from_static(body)).into_response())
+}
+
 struct Office {
+    lan: Option<Lan>,
     access: Arc<Access>,
     roster: Value,
     plan: String,
@@ -78,15 +150,42 @@ struct Office {
 }
 
 pub(super) async fn serve(revision: &str) -> Result<()> {
-    let mut terminate = signal(SignalKind::terminate())?;
     let scope = scope::load(revision)?;
     feed::validate_token()?;
-    let listener = TcpListener::bind(HOST).await?;
+    listen(
+        TcpListener::bind(HOST).await?,
+        scope,
+        None,
+        signal(SignalKind::terminate())?,
+    )
+    .await
+}
+
+pub(super) async fn control(origin: &str, revision: &str) -> Result<()> {
+    let scope = scope::load_control(revision, origin)?;
+    feed::validate_token()?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let clock = tokio::select! {
+        _ = terminate.recv() => return Ok(()),
+        result = Clock::start() => Arc::new(result?),
+    };
+    let lan = Lan::new(origin, clock)?;
+    let (_lock, listener) = server::bind(Path::new(SOCKET)).await?;
+    listen(listener, scope, Some(lan), terminate).await
+}
+
+async fn listen(
+    listener: impl Listener,
+    scope: scope::Scope,
+    lan: Option<Lan>,
+    mut terminate: Signal,
+) -> Result<()> {
     let access = Access::open(Path::new(DATABASE))?;
     access.bind(&scope.policy)?;
     let mut plan = String::from("data:image/svg+xml;base64,");
     STANDARD.encode_string(scope.plan, &mut plan);
     let office = Arc::new(Office {
+        lan,
         access: Arc::new(access),
         roster: scope.roster,
         plan,
@@ -100,26 +199,44 @@ pub(super) async fn serve(revision: &str) -> Result<()> {
         logins: RateLimit::default(),
         commands: RateLimit::default(),
     });
+    let state = office.clone();
     tokio::select! {
-        _ = server::listen(listener, move |request| office.clone().respond(request)) => bail!("listener stopped"),
+        _ = server::listen(listener, move |request| state.clone().respond(request)) => bail!("listener stopped"),
         _ = terminate.recv() => Ok(()),
+        result = async {
+            match &office.lan {
+                Some(lan) => lan.clock.monitor().await,
+                None => pending().await,
+            }
+        } => result,
     }
 }
 
 // An anonymous liveness check, not a viewer, a subscription or a device probe.
-pub(super) async fn health() -> Result<()> {
+pub(super) async fn health(origin: Option<&str>) -> Result<()> {
     timeout(2 * SECOND, async {
-        let socket = TcpStream::connect(HOST).await?;
-        let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
-        tokio::spawn(connection);
-        let request = Request::get("/health")
-            .header("host", HOST)
-            .body(Empty::<Bytes>::new())?;
-        let response = client.send_request(request).await?;
-        ensure!(response.status() == StatusCode::NO_CONTENT);
-        Ok(())
+        if let Some(origin) = origin {
+            let host = authority(origin)?;
+            check(UnixStream::connect(SOCKET).await?, host).await
+        } else {
+            check(TcpStream::connect(HOST).await?, HOST).await
+        }
     })
     .await?
+}
+
+async fn check(
+    socket: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    host: &str,
+) -> Result<()> {
+    let (mut client, connection) = http1::handshake(TokioIo::new(socket)).await?;
+    tokio::spawn(connection);
+    let request = Request::get("/health")
+        .header("host", host)
+        .body(Empty::<Bytes>::new())?;
+    let response = client.send_request(request).await?;
+    ensure!(response.status() == StatusCode::NO_CONTENT);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -169,7 +286,8 @@ impl Command {
 #[serde(tag = "type", rename_all = "lowercase")]
 enum Packet<'a> {
     Init {
-        session: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session: Option<&'a str>,
         roster: &'a Value,
         plan: &'a str,
     },
@@ -251,12 +369,12 @@ struct Pending<'a> {
 }
 
 impl Pending<'_> {
-    async fn run(self, access: &Arc<Access>, secret: &Arc<str>) -> (u64, &'static str) {
+    async fn run(self, office: &Office, secret: &Arc<str>) -> (u64, &'static str) {
         let command = &self.command;
         let mut lost = self.records.clone();
         let mut may_have_sent = false;
         let reauthorize = async {
-            may_have_sent = identified(access, secret).await
+            may_have_sent = office.authenticated(secret).await
                 && command.current_subscription(&self.records, &self.change) == Some(self.since);
             may_have_sent
         };
@@ -290,47 +408,46 @@ impl Office {
             .route(&mut parts)
             .await
             .unwrap_or_else(IntoResponse::into_response);
-        server::protect(&mut response, &CSP);
+        let csp = self.lan.as_ref().map_or(&CSP, |lan| &lan.csp);
+        server::protect(&mut response, csp);
         Ok(response)
     }
 
     async fn route(self: &Arc<Self>, request: &mut Parts) -> Result<Response, StatusCode> {
-        if !server::valid_request(request, HOST, ORIGIN) {
+        let lan = self.lan.as_ref();
+        if !self.clock_stable() {
             return Err(DENIED);
         }
-        let path = request.uri.path_and_query().ok_or(DENIED)?.as_str();
-        if path == "/office" || request.headers.contains_key("upgrade") {
-            if path != "/office" || !server::valid_upgrade(&request.headers, ORIGIN) {
-                return Err(DENIED);
+        let cookie = match classify(request, lan)? {
+            Route::Health => return Ok(StatusCode::NO_CONTENT.into_response()),
+            Route::Pair(lan) => {
+                return server::enroll(&self.access, &lan.clock, &self.logins, &request.headers)
+                    .await;
             }
-            let ws = WebSocketUpgrade::from_request_parts(request, &())
-                .await
-                .map_err(|_| DENIED)?;
-            let permit = self
-                .sockets
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            let office = self.clone();
-            return Ok(ws.max_message_size(1024).max_frame_size(1024).on_upgrade(
-                move |mut socket| async move {
-                    let _permit = permit;
-                    if let Ok(code) = office.session(&mut socket).await {
-                        let close = CloseFrame {
-                            code,
-                            reason: "".into(),
-                        };
-                        let _ = send(&mut socket, Message::Close(Some(close))).await;
-                    }
-                },
-            ));
-        }
-        if path == "/health" {
-            return Ok(StatusCode::NO_CONTENT.into_response());
-        }
-        let (mime, body) = assets::office(path).ok_or(StatusCode::NOT_FOUND)?;
-        let content_type = format!("{mime}; charset=utf-8");
-        Ok(([("content-type", content_type)], Bytes::from_static(body)).into_response())
+            Route::Asset(path) => return asset(path, request, lan, &self.access).await,
+            Route::Stream(cookie) => cookie.map(Arc::from),
+        };
+        let ws = WebSocketUpgrade::from_request_parts(request, &())
+            .await
+            .map_err(|_| DENIED)?;
+        let permit = self
+            .sockets
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let office = self.clone();
+        Ok(ws.max_message_size(1024).max_frame_size(1024).on_upgrade(
+            move |mut socket| async move {
+                let _permit = permit;
+                if let Ok(code) = office.session(&mut socket, cookie).await {
+                    let close = CloseFrame {
+                        code,
+                        reason: "".into(),
+                    };
+                    let _ = send(&mut socket, Message::Close(Some(close))).await;
+                }
+            },
+        ))
     }
 
     async fn login(&self, socket: &mut WebSocket) -> Option<Arc<str>> {
@@ -349,16 +466,32 @@ impl Office {
                 secret
             }
         };
-        let secret = Arc::from(secret);
-        identified(&self.access, &secret).await.then_some(secret)
+        Some(Arc::from(secret))
     }
 
-    async fn session(&self, socket: &mut WebSocket) -> Result<u16> {
-        let Some(secret) = self.login(socket).await else {
+    fn clock_stable(&self) -> bool {
+        self.lan.as_ref().is_none_or(|lan| lan.clock.stable())
+    }
+
+    async fn authenticated(&self, secret: &Arc<str>) -> bool {
+        identified(&self.access, secret).await && self.clock_stable()
+    }
+
+    async fn session(&self, socket: &mut WebSocket, cookie: Option<Arc<str>>) -> Result<u16> {
+        // An expired LAN cookie must produce a visible close code, not an
+        // opaque handshake failure or a fallback to the loopback login.
+        let candidate = match self.lan {
+            Some(_) => cookie,
+            None => self.login(socket).await,
+        };
+        let Some(secret) = candidate else {
             return Ok(4403);
         };
+        if !self.authenticated(&secret).await {
+            return Ok(4403);
+        }
         let init = Packet::Init {
-            session: &secret,
+            session: self.lan.is_none().then_some(&secret),
             roster: &self.roster,
             plan: &self.plan,
         };
@@ -416,7 +549,7 @@ impl Office {
             let packet = tokio::select! {
                 biased;
                 _ = authorize.tick() => {
-                    if !identified(&self.access, secret).await {
+                    if !self.authenticated(secret).await {
                         return Ok(4403);
                     }
                     if Instant::now() >= heartbeat {
@@ -447,13 +580,13 @@ impl Office {
                     if !(1..=MAX_SAFE_INTEGER).contains(&request_id) {
                         return Ok(1008);
                     }
-                    if !identified(&self.access, secret).await {
+                    if !self.authenticated(secret).await {
                         return Ok(4403);
                     }
                     if request_id > last {
                         last = request_id;
                         if let Some(write) = self.reserve(command, &records, &lease) {
-                            pending.push(write.run(&self.access, secret));
+                            pending.push(write.run(self, secret));
                             continue;
                         }
                     }
@@ -461,13 +594,13 @@ impl Office {
                 }
                 changed = records.changed() => {
                     changed?;
-                    if !identified(&self.access, secret).await {
+                    if !self.authenticated(secret).await {
                         return Ok(4403);
                     }
                     lease.state(&records.borrow_and_update())?
                 }
                 Some((request_id, status)) = pending.next(), if !pending.is_empty() => {
-                    if !identified(&self.access, secret).await {
+                    if !self.authenticated(secret).await {
                         return Ok(4403);
                     }
                     Packet::Result { request_id, status }.message()?
@@ -481,6 +614,75 @@ impl Office {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http_body_util::BodyExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn stream_requires_its_own_host_origin_and_exact_path() -> Result<()> {
+        let lan = Lan::new("https://control.lan.test", Arc::new(Clock::sample()))?;
+        let upgrade = |path: &str, host: &str, origin: &str| {
+            Request::get(path)
+                .header("host", host)
+                .header("origin", origin)
+                .header("upgrade", "websocket")
+                .header("connection", "Upgrade")
+                .header("sec-websocket-version", "13")
+                .header("sec-websocket-key", STANDARD.encode([0u8; 16]))
+                .header("cookie", format!("__Host-display={}", "a".repeat(43)))
+                .body(())
+                .unwrap()
+                .into_parts()
+                .0
+        };
+        let local = upgrade("/office", HOST, ORIGIN);
+        let control = upgrade("/control", &lan.host, &lan.origin);
+        assert!(matches!(classify(&local, None), Ok(Route::Stream(None))));
+        assert!(classify(&control, None).is_err());
+        assert!(matches!(
+            classify(&control, Some(&lan)),
+            Ok(Route::Stream(Some(_)))
+        ));
+        for request in [
+            local,
+            upgrade("/office", &lan.host, &lan.origin),
+            upgrade("/v1", &lan.host, &lan.origin),
+            upgrade("/control?x", &lan.host, &lan.origin),
+            upgrade("/control", HOST, &lan.origin),
+            upgrade("/control", &lan.host, ORIGIN),
+            upgrade("/pair", &lan.host, &lan.origin),
+        ] {
+            assert!(classify(&request, Some(&lan)).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn revocation_returns_the_pairing_page_not_the_control_shell() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
+        let access = Arc::new(Access::open(&dir.path().join("viewers"))?);
+        access.bind(&"a".repeat(64))?;
+        let lan = Lan::new("https://control.lan.test", Arc::new(Clock::sample()))?;
+        let code = access.issue("desk", 60)?;
+        let (secret, _) = access.redeem(&code)?.unwrap();
+        let (request, _) = Request::get("/")
+            .header("host", &lan.host)
+            .header("cookie", format!("__Host-display={secret}"))
+            .body(())?
+            .into_parts();
+        let root = || async {
+            let response = asset("/", &request, Some(&lan), &access).await.unwrap();
+            response.into_body().collect().await.unwrap().to_bytes()
+        };
+        assert_eq!(root().await, assets::office("/").unwrap().1);
+        access.revoke("desk")?;
+        assert_eq!(root().await, assets::get("/pair.html").unwrap().1);
+        assert!(matches!(
+            asset("/office.js", &request, Some(&lan), &access).await,
+            Err(StatusCode::UNAUTHORIZED)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn weather_disappears_from_state_on_disconnect() -> Result<()> {
