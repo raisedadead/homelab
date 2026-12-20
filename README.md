@@ -1,28 +1,19 @@
 # homelab
 
-Infrastructure, applications and operator tools for a Raspberry Pi homelab. The [site guide](docs/sites/arpigesh.md) covers hosts and services.
+A Raspberry Pi homelab for Home Assistant and Homebridge. Start with the [site guide](docs/sites/arpigesh.md) for the Pi's current state and operating decisions, or the [documentation index](docs/index.md) for procedures.
 
-## Repository map
+[Ansible](ansible/) provisions the host and runs Compose apps. [OpenTofu](terraform/) manages DNS, storage and network resources.
 
-| Path | Responsibility | Start here |
-| --- | --- | --- |
-| [apps/apartment-dashboard](apps/apartment-dashboard/) | Office lighting dashboard for the Pi and a paired laptop | [Office setup and use](apps/apartment-dashboard/README.md#office-on-a-mac) |
-| [apps/frame-launcher](apps/frame-launcher/) | Offline Android display and touch controls for maintenance | [Build locally](docs/runbooks/home-display.md#offline-launcher-trial) |
-| [scripts](scripts/) | Manage the live home dashboard, frame preview and encrypted snapshots | [Home display](docs/runbooks/home-display.md) |
-| [ansible](ansible/) | Provision hosts and run containers | [Bootstrap](docs/runbooks/bootstrap.md) |
-| [terraform](terraform/) | Manage DNS, storage and networking with OpenTofu | [OpenTofu](docs/runbooks/opentofu.md) |
-| [docs](docs/index.md) | Site configuration, runbooks and reference | [Architecture](docs/architecture.md) |
-
-Application builds are local to each app. Building a prototype never deploys it. Home Assistant and Homebridge keep their editable settings on the host, not in this repository.
+See [dashboard artwork](docs/reference/dashboard-artwork.md) for reusable drawing guidance and fictional assets.
 
 ## Development
 
-This repository is public. A leak guard stops a commit that holds a secret, a tailnet name, a Tailscale address or a public IP.
+This repository is public. Review diffs for private data; a clean scan is not proof they are safe to publish.
 
 1. Install the tools: `brew install gitleaks lefthook opentofu`.
-2. In your clone, run `lefthook install` one time.
+2. In your clone, run `lefthook install` once.
 
-The pre-commit hook runs `gitleaks git --pre-commit --staged` and `tofu fmt -check`. CI scans the full history and checks the OpenTofu format. The rules are in [Secrets Management](./docs/reference/secrets.md#public-repository).
+The hook scans staged changes and checks staged `.tf` formatting. [CI](.github/workflows/ci.yml) scans reachable history and validates OpenTofu without a backend; it does not verify a deployment. See [public-repository rules](docs/reference/secrets.md#public-repository).
 
 ## License
 

@@ -1,116 +1,80 @@
 # OpenTofu
 
-**Audience:** operator. **Trigger:** you change the Cloudflare DNS or the tailnet policy, or you make the R2 state bucket for the first time.
-
-This runbook tells you how to run OpenTofu on the `terraform/bootstrap`, `terraform/cloudflare` and `terraform/tailscale` stacks. The stacks are in [Cloudflare](../reference/cloudflare.md#stacks).
-
-Run each command in the stack folder, for example `cd terraform/cloudflare`.
+Use this runbook to change DNS or tailnet policy, or to create the R2 state bucket. Run commands in the [stack folder](../reference/cloudflare.md#stacks), for example `terraform/cloudflare`.
 
 ## Preconditions
 
-- The root `.envrc` exports `OP_ACCOUNT`. Use the `account_uuid` field of `op account list --format json`. For bootstrap checks, set `STATE_ITEM` and `STATE_VAULT` to the item and vault named in the private backend references.
-- You ran `direnv allow` one time in each stack folder.
-- After each pull, and before you enter a stack folder, you read the change to the files that load the secrets. `direnv allow` approves only the stack `.envrc`, so a change to these files takes effect without a new prompt:
+- Set `OP_ACCOUNT` in the root `.envrc` from `account_uuid` in `op account list --format json`. For bootstrap, set `STATE_ITEM` and `STATE_VAULT` from the private backend references.
+- After a pull, review changes to the files below before entering a stack. Changes to sourced files can take effect without a new `direnv allow` prompt. After switching branches, compare with `main` instead of `ORIG_HEAD`.
 
   ```sh
   git diff ORIG_HEAD HEAD -- ':/terraform/*.envrc' ':/terraform/*.refs'
   ```
 
-  After you check out another branch, use `main` in place of `ORIG_HEAD`.
+- Run `direnv allow` in a stack only after reviewing its `.envrc` and the files it loads.
 
 ## How the secrets load
 
-When you enter a stack folder, direnv loads its `.envrc`. That file runs `use_op` on `op.refs` and `../backend.refs`. `use_op` is in `terraform/.envrc`. It runs `op inject` on the file, and 1Password asks you to approve the read. The refs files hold only `op://` references: see [Secrets Management](../reference/secrets.md#opentofu).
+Each stack loads `op.refs` and `../backend.refs` through `use_op` in `terraform/.envrc`. That helper calls `op inject`; approve the 1Password read. Keep only `op://` references in these files. See [Secrets Management](../reference/secrets.md#opentofu).
+
+## DNS apply hold
+
+Do not apply any DNS change until the network owner reconciles the private DNS configuration, OpenTofu state and live records, and reviews a fresh plan from that reconciled configuration. Private record mappings are intentionally absent from this repository. An omitted mapping is not authorization to delete a record or remove it from state. Stop if the plan proposes any deletion or replacement caused by an omitted mapping; never apply it automatically. Keep private mappings and state out of Git and shared logs.
 
 ## 1. Plan and apply a stack
 
+For DNS, complete the [DNS apply hold](#dns-apply-hold) before applying.
+
 ```sh
-cd terraform/cloudflare
 tofu init
 tofu plan
 tofu apply
 ```
 
-Read the plan before you answer `yes`. To check that the live state matches the code, run `tofu plan -detailed-exitcode`. Exit 0 means no change, and exit 2 means a change.
+Approve only the intended changes in the plan shown by `apply`. For a read-only comparison, `tofu plan -detailed-exitcode` returns 0 for no changes, 2 for changes and 1 for an error.
 
 ## 2. Change a DNS record
 
-1. Edit the `cloudflare_dns_record` resource in the zone file under `terraform/cloudflare/`. Write the full record name, for example `www.example.net`.
-2. In `terraform/cloudflare`, run `tofu plan`.
-3. Run `tofu apply`.
+Edit the `cloudflare_dns_record` in the zone file under `terraform/cloudflare/`. Use the full name, such as `www.example.net`. [Review the DNS changes](../reference/cloudflare.md#dns-records) in both `plan` and `apply`.
 
 ## 3. Adopt a record from the dashboard
 
-1. Add a `cloudflare_dns_record` resource for the record in the zone file under `terraform/cloudflare/`.
-2. In `terraform/cloudflare/imports.tf`, add a `record_ids` entry that matches the type and the full name of the record. If another record has the same type and name, also match on `content`.
-3. Add an `import` block for the resource, in the same form as the others.
-4. Run `tofu plan`. The plan must show `1 to import, 0 to add, 0 to change, 0 to destroy`. If it shows a change, make the resource match the record in the dashboard, then run `tofu plan` again.
-5. Run `tofu apply`.
+1. Add the `cloudflare_dns_record` to the zone file.
+2. In `terraform/cloudflare/imports.tf`, add an `import` block and a `record_ids` entry. Match the type and full name; add `content` if more than one record matches.
+3. Run `tofu plan`. Look for the intended record and `1 to import, 0 to add, 0 to change, 0 to destroy`. If the record would change, make the code match the existing record and plan again.
+4. Complete the [DNS apply hold](#dns-apply-hold), then run `tofu apply` and approve only if its plan meets the same criteria.
 
 ## 4. First bootstrap apply
 
-Do this one time only, in `terraform/bootstrap`. The first apply makes the R2 state bucket, so its state starts in a local file and moves to R2 at the end. Until then, direnv shows `op inject failed for ../backend.refs`, because its 1Password item does not exist yet.
+In `terraform/bootstrap`, first confirm that the intended account has no bootstrap resources and there is no prior bootstrap state, local or remote. If unsure, stop. The first apply creates the R2 bucket using local state, then you migrate it to R2.
 
-1. Make sure that the first apply did not run:
+1. Check for the backend credentials:
 
    ```sh
    op item get "${STATE_ITEM:?}" --vault "${STATE_VAULT:?}" --account "${OP_ACCOUNT:?}" >/dev/null
    ```
 
-   Continue only if 1Password explicitly says the configured item is missing from the intended vault. Stop on success or any other error.
-2. Use a local backend for this run:
+   Continue only if 1Password explicitly says the item is missing from the intended vault. A missing item alone does not prove a fresh install.
+2. Stop if `override.tf` exists. Otherwise, set up the local backend:
 
    ```sh
    printf 'terraform {\n  backend "local" {}\n}\n' > override.tf
-   ```
-
-3. Initialise and apply:
-
-   ```sh
    tofu init -reconfigure
-   tofu apply
    ```
 
-4. Remove the local backend:
+3. Run `tofu apply`. Approve only creation of the intended bootstrap resources, with no changes or deletions to existing resources.
+4. After a successful apply, remove the `override.tf` you created. Run `direnv reload` and wait for the prompt to load the new R2 keys.
+5. Run `tofu init -migrate-state`. Confirm the local source and intended empty R2 destination before approving the copy. Stop if remote state already exists.
+6. Confirm R2 holds the migrated state and OpenTofu uses it. `tofu plan -detailed-exitcode` must return 0. Only then delete `terraform.tfstate` and `terraform.tfstate.backup`.
 
-   ```sh
-   rm override.tf
-   ```
-
-5. Load the R2 state keys that the apply wrote to 1Password:
-
-   ```sh
-   direnv reload
-   ```
-
-6. Move the state to R2. Run this command after the prompt comes back, because direnv loads the new keys at the next prompt:
-
-   ```sh
-   tofu init -migrate-state -force-copy
-   ```
-
-7. Check that R2 has the state. The command must exit 0:
-
-   ```sh
-   tofu plan -detailed-exitcode
-   ```
-
-8. Remove the local state:
-
-   ```sh
-   rm -f terraform.tfstate terraform.tfstate.backup
-   ```
-
-If step 3 fails partway, fix the cause and run step 3 again. Do not run step 1 again: the item can exist before the apply ends. If step 6 or step 7 fails, do not run step 8. The local state file is then the only record of the tokens.
+If the apply fails partway, keep the local state and override. Fix the cause and review the plan against that state before retrying. The 1Password item can exist before the apply finishes. If migration or verification fails, keep the local state and stop until you know which copy is authoritative.
 
 ## Failure modes
 
-- **`direnv: error .envrc is blocked`.** You did not allow the stack `.envrc`. Run `direnv allow` in the stack folder.
-- **`OP_ACCOUNT is empty`.** Export the account UUID as `OP_ACCOUNT` in the root `.envrc`. Run `direnv allow` in the repository root, then `direnv reload` in the stack folder.
-- **`op inject failed for ../backend.refs` after the first apply.** Repeat only the item lookup in [First bootstrap apply](#4-first-bootstrap-apply). If it succeeds, run `direnv reload` and approve the read. Otherwise, stop. Do not run the first bootstrap apply again: the state is in R2.
-- **`tofu` asks for `var.cloudflare_api_token` or another variable, or `init` fails with an S3 credential error.** A refs file did not load. Do not type a value. To see the cause, run `op inject --in-file op.refs >/dev/null` (or `../backend.refs`). Fix it, then run `direnv reload`.
-- **`tofu init` says that the backend configuration changed.** The folder has a `.terraform` folder from an older backend, such as HCP Terraform. Run `tofu init -reconfigure`. In `terraform/bootstrap`, if `terraform.tfstate` exists, a first apply stopped before step 6. Do not reconfigure: run steps 5 to 8 of the first bootstrap apply.
-- **A secret does not load, or loads short.** direnv reads each value as a dotenv value, so a `#`, a `$` or a space breaks it. Use letters and digits only in a value that you make, such as the state passphrase.
-- **`Error acquiring the state lock`.** Another run holds the lock. Wait for it to end. Use `tofu force-unlock` only when no other run is active.
-- **An import fails with `<zone ID>/none`.** No record, or two records, in the dashboard match the import. Make the dashboard match the zone file.
-- **`Instance cannot be destroyed` on `cloudflare_zone.<name>`.** A change in `terraform/cloudflare/main.tf` forces a new zone, and `prevent_destroy` stops the plan. Undo that change.
+- **direnv blocked the stack.** Review the files in [Preconditions](#preconditions), then run `direnv allow` in the stack. If `OP_ACCOUNT` is empty, set it in the root `.envrc`, allow that file from the root, then reload the stack.
+- **`op inject failed for ../backend.refs` after bootstrap.** Repeat only the [item lookup](#4-first-bootstrap-apply). If it succeeds, reload direnv and approve the read. Otherwise, stop and find the state and credentials. Do not rerun bootstrap because an item is missing.
+- **Variable prompt or S3 credential error.** Do not type a secret at the prompt. Check `op inject --in-file op.refs >/dev/null` or the same command with `../backend.refs`. If injection succeeds but a value looks missing or truncated, check what `use_op` exports in the stack after `direnv reload`. Compare it with the referenced 1Password field without printing either value. Fix the loading problem; do not replace or rotate the existing state encryption passphrase.
+- **Backend configuration changed.** Stop and locate the current state. Use `tofu init -reconfigure` only if the intended backend already holds it and no copy is needed. If you confirm bootstrap migration is still pending, use step 5 above. A local file alone does not tell you whether migration succeeded.
+- **State lock error.** Wait for the active run. Force-unlock only a confirmed stale lock when no run is active.
+- **Import returns `<zone ID>/none`.** The lookup did not find exactly one match. Check the zone and refine the match; do not edit live DNS to make an import work.
+- **Zone replacement or destruction.** [`prevent_destroy`](../../terraform/cloudflare/main.tf) blocks plans that destroy or replace the zone, not in-place updates (terraform/cloudflare/main.tf:13). Fix the plan; do not bypass the guard.

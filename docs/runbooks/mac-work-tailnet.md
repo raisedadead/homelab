@@ -4,9 +4,7 @@ Use a work tailnet while the Mac’s Tailscale app stays on the personal tailnet
 
 ## Parts
 
-- The Tailscale app: select the work account only when the whole Mac must be on that tailnet.
-- An isolated Alpine guest in OrbStack: Tailscale starts with the guest and signs in to the work tailnet.
-- The SSH rule: a `Match` block in `~/.ssh/config_private`, managed by chezmoi. It sends matching hosts through the guest when the app is not on the work tailnet.
+The Mac app stays on the personal tailnet. An isolated Alpine guest in OrbStack runs Tailscale on the work tailnet. The chezmoi-managed `Match` rule in `~/.ssh/config_private` sends matching SSH connections through the guest unless the Mac app is already on the work tailnet.
 
 ## Use
 
@@ -17,7 +15,7 @@ Set `WORK_GUEST` (OrbStack name), `WORK_DEVICE` (Tailscale hostname), `WORK_HOST
 - Tailnet status: run `orb -m "${WORK_GUEST:?}" -u root tailscale status`.
 - Stop: run `orb stop "${WORK_GUEST:?}"`.
 
-If the guest is stopped, the first `ssh` starts it. If the status command shows `failed to connect to local tailscaled`, wait 10 seconds and run it again.
+The first matching SSH connection can start a stopped guest. If the status command cannot connect to `tailscaled`, wait briefly for startup and retry.
 
 ## Limits
 
@@ -33,19 +31,25 @@ While the app is on the work tailnet, the Mac is not on the personal tailnet. SS
 
 ## Log In Again
 
-If `ssh` waits 60 seconds and shows `Connection closed by UNKNOWN port 65535`, run `orb -m "${WORK_GUEST:?}" -u root tailscale status --json | jq -r .BackendState`:
+If SSH closes after about a minute, the proxy may have timed out looking up the target. Check the guest before signing in again:
 
-- `NeedsLogin`: the login expired. Do the steps below.
-- `Running`: the tailnet does not know that host. Check the host name.
+```sh
+orb -m "${WORK_GUEST:?}" -u root tailscale status --json | jq -r .BackendState
+```
 
-To log in again, do these steps:
+- `NeedsLogin`: sign in again below.
+- `Running`: check the guest's tailnet, target name, device and SSH service. Running does not mean the target is reachable.
 
 1. Run `orb -m "${WORK_GUEST:?}" -u root tailscale up --force-reauth --hostname="${WORK_DEVICE:?}" --accept-dns=true`.
-1. Open the URL that the command shows.
-1. Sign in with the work tailnet account.
-1. Run `orb -m "${WORK_GUEST:?}" -u root tailscale status --json | jq -r '.User[(.Self.UserID|tostring)].LoginName'`. Make sure that it shows that account.
+2. Open the URL it prints and sign in with the work account.
+3. Check the login and tailnet in the guest:
 
-If it shows a different account, remove the guest device in the admin console and do the steps again.
+   ```sh
+   orb -m "${WORK_GUEST:?}" -u root tailscale status --json |
+     jq -r '.User[(.Self.UserID|tostring)].LoginName, .CurrentTailnet.Name'
+   ```
+
+If you enrolled in the wrong tailnet, stop and remove only that guest's mistaken enrollment in its admin console before trying again.
 
 ## How the Rule Works
 
@@ -57,14 +61,9 @@ Match host "<work-host-pattern>" !exec "/usr/local/bin/tailscale status --json 2
   ProxyCommand ssh <guest>@orb 'i=0; until tailscale ip -4 %h >/dev/null 2>&1; do i=$((i+1)); [ $i -ge 60 ] && exit 1; sleep 1; done; exec tailscale nc %h %p'
 ```
 
-- The `exec` test is true when the app runs on the work tailnet. Then the rule does not apply.
-- OrbStack starts the guest if it is stopped.
-- The loop waits until Tailscale in the guest knows the host, for 60 seconds at most.
-- `tailscale nc` connects through Tailscale, so the guest DNS is not necessary.
+The rule waits about a minute for the guest's Tailscale IPv4 lookup, then `tailscale nc` uses Tailscale peer lookup, not the guest's DNS resolver. A lookup alone does not prove the SSH port is reachable. Do not substitute `ProxyJump <guest>@orb`: name lookup can fail before a cold guest's network starts.
 
-Do not use `ProxyJump <guest>@orb`. OrbStack resolves the host name before the guest network starts, so the first connection fails.
-
-The SSH keys stay in the 1Password agent on the Mac. The guest only carries the TCP connection.
+The guest carries only TCP; the SSH keys stay in the Mac's 1Password agent.
 
 ## Rebuild
 
@@ -83,4 +82,4 @@ Do these steps once, on a new Mac or after you delete the guest.
 1. Run `orb restart "${WORK_GUEST:?}"`.
 1. Do the steps in [Log In Again](#log-in-again).
 1. Run `chezmoi apply ~/.ssh/config_private`.
-1. Run `ssh "${WORK_HOST:?}" true`. The command exits with 0.
+1. Keep the Mac app on the personal tailnet and run `ssh "${WORK_HOST:?}" true`. Expect exit 0; testing while the Mac is on the work tailnet does not check the guest path.

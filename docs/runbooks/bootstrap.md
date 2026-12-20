@@ -1,210 +1,104 @@
 # Bootstrap New Host
 
-Onboarding a new Raspberry Pi into the homelab.
+Use Raspberry Pi Imager, 1Password and the [Ansible setup](ansible-playbooks.md#setup). Set `INVENTORY` to the intended inventory path, `LAB_HOST` to its one target and `LAB_USER` to the SSH user. The Mac's public key must also belong to an account listed in `default_github_users`.
 
-## Prerequisites
+### Strict Ansible SSH
 
-- Raspberry Pi Imager on the Mac
-- 1Password on the Mac, with the Tailscale auth key (see [Secrets Management](../reference/secrets.md))
-- `make install` and `direnv allow` done in `ansible/`. direnv puts `ansible-playbook` on the `PATH` and sets `ANSIBLE_INVENTORY`.
-- The Mac's SSH public key is registered with a GitHub account listed in `default_github_users`.
+The repository defaults to disabled host key checking. Define this helper wherever you run the plays below. It rejects unknown or changed keys and disables SSH connection sharing:
 
-Set `SITE`, `LAB_HOST` (inventory hostname) and `LAB_USER` (SSH user) from the private site configuration. Set `LAN_ADDRESS` once you know the host's LAN address.
+```bash
+strict_play() {
+  ansible-playbook -e '{"ansible_connection":"ssh","ansible_host_key_checking":true,"ansible_ssh_host_key_checking":true,"ansible_ssh_args":"-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"}' "$@"
+}
+```
 
-## Quick Start
+## Quick start
 
 ### 1. Flash the card with Raspberry Pi Imager
 
-1. Device: the board's own entry, for example "Raspberry Pi 5".
-2. OS: Raspberry Pi OS Lite (64-bit).
-3. Storage: the boot drive. For an NVMe drive, put the drive in an NVMe-to-USB adapter on the Mac. If you have no adapter, use Network Install on the Pi: hold Shift at power-on. Network Install needs a display, a keyboard and an Ethernet cable.
-4. Customisation (Imager fills in the last values; replace each one):
-   - Hostname: `<hostname>`
-   - Localisation: the site's time zone and Wi-Fi country
-   - User: `<SSH user>` and a password
-   - Wi-Fi: the network name and password
-   - Remote access: Enable SSH, public-key only, with the Mac's public key
-
-There is no `pi` user and no default password.
+Select the board and Raspberry Pi OS Lite (64-bit). For NVMe, use an NVMe-to-USB adapter or the Pi's Network Install (Ethernet, monitor and USB keyboard; hold Shift at power-on). Review all saved Imager settings: hostname, time zone, Wi-Fi country and network, local user and password. Enable public-key-only SSH with the Mac's public key. There is no default `pi` login.
 
 ### 2. First contact over the LAN
 
-Remove old host keys, then connect:
+Set `LAN_ADDRESS` to the Pi's direct LAN address. At the Pi's console, read the system SSH fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Compare the known-hosts entry for that exact address or check the enrollment prompt before accepting:
 
 ```bash
-ssh-keygen -R "${LAB_HOST:?}.local"
-ssh "${LAB_USER:?}@${LAB_HOST:?}.local" hostname
+ssh -S none -o StrictHostKeyChecking=ask "${LAB_USER:?}@${LAN_ADDRESS:?}" hostname
 ```
 
-If `<hostname>.local` does not resolve, find the address in the router app.
+Stop on an unexpected key. A router lease or DNS answer does not prove identity. Use this verified direct LAN SSH endpoint throughout, even after tailnet enrollment.
 
-Until the bootstrap play runs, `sudo` asks for the local user's password, and each login shows a locale warning. The bootstrap play sets passwordless `sudo` and makes the locales.
+### 3. Run the plays
 
-### 3. Add to Inventory
-
-Edit `ansible/inventories/<site>/hosts.yml` and `host_vars/<hostname>.yml`. `ansible_user` comes from `group_vars/all/main.yml`. `ansible_host` is the Tailscale name; before the host joins the tailnet, override it with the LAN address as shown below.
-
-### 4. Run the plays
+Add the host to the private inventory and review its host variables and app groups. From `ansible/`, run:
 
 ```bash
-cd ansible
-ansible-playbook playbooks/bootstrap.yml -i "inventories/${SITE:?}/hosts.yml" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --ask-become-pass
-ansible-playbook playbooks/services.yml -i "inventories/${SITE:?}/hosts.yml" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
-ansible-playbook playbooks/apps.yml -i "inventories/${SITE:?}/hosts.yml" -l "${LAB_HOST:?}"
+strict_play playbooks/bootstrap.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --ask-become-pass
+strict_play playbooks/services.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
-The services play joins the tailnet. 1Password asks you to approve the read of the Tailscale key.
+Bootstrap fixes locale warnings and configures passwordless sudo. Services joins the tailnet; approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key). Check for pending exit-node approval if required. For a new host, [deploy the apps](#deploy-the-apps). For a rebuild, **do not run `site.yml` or `apps.yml` before restoring data**: either can start Home Assistant.
 
 ## Rebuild an existing host
 
-A rebuild erases the boot drive. Before you erase it, make a backup on the Mac. The backup is the only way back.
+**Do not erase the drive until every enabled app has a verified, recoverable backup and a known restore destination.** Use the following order: back up and rehearse, reimage and run base and service plays, restore, then deploy apps.
 
-### Back up Home
+### Back up each enabled app
 
-Check that `ANSIBLE_INVENTORY` points to the intended site. Set `BACKUP_DIR` to a private directory on the Mac (mode 700) and `TAILNET_HOST` to the host's full Tailscale name. Collect the applicable files over `ssh "${LAB_USER:?}@${TAILNET_HOST:?}"` while the host runs:
+1. Reconcile the live apps with `<app>_stack` membership and `deploy_apps` in the exact target inventory. Verify the source's [direct LAN SSH key](#2-first-contact-over-the-lan), active interface and address method, and any DHCP reservation. Do not assume Wi-Fi.
+2. Record live Compose settings, image versions and digests, and actual `docker inspect` mounts. Resolve each replacement mount from its inventory and Compose:
 
-| File | Content | How |
-| --- | --- | --- |
-| `homebridge.tgz` | All of `/homebridge`, with `node_modules` and the Homebridge UI backups in `backups/instance-backups/` | `docker exec homebridge tar czf - -C / homebridge` (`persist/` is owned by root) |
-| `scrypted-volume.tgz` | The Scrypted volume, copied cold | Stop `scrypted`, run `tar` in a container of the same image with `--network none` and the volume mounted read-only, then start `scrypted` |
-| `compose/homebridge.yml`, `compose/scrypted.yml` | The live `docker-compose.yml` files | `cat` |
-| `home-extras.tgz` | The Tailscale certificate pair in the user's home directory (kept, not restored) | `tar czf -` |
-| `boot-config.txt` | `/boot/firmware/config.txt` | `cat` |
-| `image.txt` | The Homebridge image, its version label and its digest | `docker inspect`, `docker image inspect` |
-| `plugins.txt` | The Homebridge plugin versions | `npm ls --depth=0` in `/homebridge` |
-| `lan.txt` | The Wi-Fi address and the address method | `ip -br addr show wlan0`, `ip link show wlan0`, `nmcli -g ipv4.method con show preconfigured` |
-| `pairing-live.txt`, `pairing-baseline.txt` | The number of paired clients for each `AccessoryInfo.*.json`, on the host and in the extracted archive | A Python line that reads `pairedClients` |
-| `SHA256SUMS` | A checksum for each file | Written last |
+   | App | Container mount | Replacement host path |
+   |---|---|---|
+   | Home Assistant | `/config` | `homeassistant_config_dir` |
+   | Homebridge | `/homebridge` | `homebridge_deploy_dir/homebridge` |
+   | Scrypted | `/server/volume` | `scrypted_deploy_dir/volume` |
 
-Keep `node_modules` in the archive. If it is missing, the Homebridge image installs the newest Homebridge and plugin versions at start.
-
-Then make the checks:
-
-1. Extract both archives into a temporary folder on the Mac, and delete the folder after.
-2. Make sure that `pairing-live.txt` and `pairing-baseline.txt` are the same. This shows that the pairing files in the archive are complete.
-3. Write the checksums:
+3. Stop the apps. Copy the full mounts, including dotfiles, preserving numeric owners and permissions. Include HA `.storage`, custom integrations and recorder data, Homebridge `persist/`, `accessories/`, `node_modules/` and UI backups, and all of Scrypted `volume/`. Back up required external stores and extra mounts too. Use a fresh private directory (`0700`) on encrypted storage outside Git. Set `BACKUP_DIR` to it and substitute the source path and a distinct archive name for each mount:
 
    ```bash
-   find . -type f ! -name 'SHA256SUMS*' -print0 | xargs -0 shasum -a 256 > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS
+   umask 077
+   ssh -S none -T -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
+     'sudo -n tar --numeric-owner -czf - -C /path/to/source-mount .' \
+     > "${BACKUP_DIR:?}/app.tgz"
    ```
 
-4. Make sure that the checksums are correct:
+4. Discard partial archives. Extract each on private encrypted storage and compare file inventory, contents, owners and modes against the stopped source. Check required state; matching Homebridge pairing counts alone is not enough. Verify archive checksums and keep a second encrypted copy. If the apps restart before the wipe, take and verify a fresh stopped copy. [Encrypted configuration snapshots](../reference/home-assistant.md#encrypted-snapshots) are optional and do not replace these backups.
 
-   ```bash
-   shasum -a 256 -s -c SHA256SUMS
-   ```
+### Rehearse before erasing
 
-Do not erase the boot drive until all the checks pass.
+Use an isolated Debian trixie ARM64 OrbStack guest with a separate inventory, the same enabled apps, and fictional settings. No live data, HomeKit identities, tailnet join or production direnv settings. Use cloud-init to set the SSH user, public key and passwordless sudo. Enroll the guest key using its console fingerprint. In a clean shell, put `ansible/.venv/bin` on `PATH`, define `strict_play` and target only that guest. Run bootstrap with `--skip-tags hostname`, services with `--skip-tags tailscale-configure`, then apps. Require no failed or unreachable hosts and check each app starts. This verifies provisioning, not real app recovery. Remove the disposable guest when done.
 
-### Get the Tailscale key
+### Reimage and enroll
 
-Make a one-time, pre-approved auth key with the site's configured tags. Save it in 1Password and set `TAILSCALE_KEY_REF` to the `op://` reference used by `tailscale_auth_key`, not the key itself. Test it without showing it, in `ansible/`:
+1. Power off over verified LAN SSH and wait for the Pi to stop. Remove the old machine from the Tailscale Admin Console to free its name.
+2. [Reimage](#1-flash-the-card-with-raspberry-pi-imager) with the same site settings. If SSH was skipped, enable it from the Pi console with `sudo systemctl enable --now ssh`.
+3. Check the replacement address and fingerprint at the console. Remove a stale known-hosts entry with `ssh-keygen -R "${LAN_ADDRESS:?}"` only for the confirmed replacement. Repeat [first contact](#2-first-contact-over-the-lan) and run only the [bootstrap and services plays](#3-run-the-plays).
 
-```bash
-op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_KEY_REF:?}" | grep -c '^tskey-auth-'
-ansible localhost -e "target_host=${LAB_HOST:?}" -m ansible.builtin.debug -a "msg={{ hostvars[target_host].tailscale_auth_key is match('tskey-auth-') }}"
-```
+### Restore app data before first start
 
-The first command prints `1`. The second prints `"msg": true`.
-
-### Rehearse on a throwaway machine
-
-Run the three plays on an isolated OrbStack Debian trixie machine before you erase the boot drive. Set `USER_DATA` to the cloud-init file that creates the SSH user with passwordless sudo and the Mac's public key. Set `REHEARSAL_VM` to a new, disposable guest name.
+Keep all app containers stopped. Create the resolved destination mounts as empty directories. Verify the LAN endpoint and each destination path. Restore from the verified archives without leaving a plaintext tarball on the host:
 
 ```bash
-orb create --isolated -a arm64 -c "${USER_DATA:?}" debian:trixie "${REHEARSAL_VM:?}"
-ssh -o StrictHostKeyChecking=accept-new "${LAB_USER:?}@${REHEARSAL_VM:?}.orb.local" 'grep -q trixie /etc/os-release && sudo -n true && echo ready'
+ssh -S none -T -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
+  'sudo -n tar --numeric-owner -xzpf - -C /path/to/destination-mount' \
+  < "${BACKUP_DIR:?}/app.tgz"
 ```
 
-In `ansible/`, target the guest and skip the hostname, the tailnet join and Homebridge. A rehearsal Homebridge would get the live PIN and tokens and reuse the live bridge IDs:
-
-```bash
-ansible-playbook playbooks/bootstrap.yml -l "${LAB_HOST:?}" -e "ansible_host=${REHEARSAL_VM:?}.orb.local" --skip-tags hostname
-ansible-playbook playbooks/services.yml -l "${LAB_HOST:?}" -e "ansible_host=${REHEARSAL_VM:?}.orb.local" --skip-tags tailscale-configure
-ansible-playbook playbooks/apps.yml -l "${LAB_HOST:?}" -e "ansible_host=${REHEARSAL_VM:?}.orb.local" --skip-tags homebridge
-```
-
-Each recap must show `unreachable=0 failed=0`. Fix the cause of each failure in the roles, then run the play again. When all three pass, delete the machine:
-
-```bash
-orb delete -f "${REHEARSAL_VM:?}"
-ssh-keygen -R "${REHEARSAL_VM:?}.orb.local"
-```
-
-### Flash and boot
-
-1. `ssh "${LAB_USER:?}@${TAILNET_HOST:?}" 'sudo poweroff'`. Wait for the activity light to stop, then remove the power.
-2. In the Tailscale Admin Console, remove the old machine to free its name.
-3. Write the boot drive with Raspberry Pi Imager, as in [Quick Start](#1-flash-the-card-with-raspberry-pi-imager), reusing the hostname and site settings.
-   - For the NVMe drive of the Raspberry Pi 5, use Network Install on the Pi itself: an Ethernet cable to the router, a display and a USB keyboard. Remove the power, hold Shift, and connect the power. The bootloader shows Network Install only when it detects the keyboard; if Shift does nothing, check that `lsusb` on the old OS lists the keyboard.
-   - If you skip the Remote access screen, SSH stays off. Sign in at the console and run `sudo systemctl enable --now ssh`.
-4. Put the drive back, if you removed it, and turn on the power.
-5. Remove old host keys and connect over the LAN:
-
-   ```bash
-   ssh-keygen -R "${LAB_HOST:?}.local"
-   ssh-keygen -R "${LAN_ADDRESS:?}"
-   ssh-keygen -R "${TAILNET_HOST:?}"
-   ssh -o StrictHostKeyChecking=accept-new "${LAB_USER:?}@${LAB_HOST:?}.local" hostname
-   ```
-
-   If there is no answer after 5 minutes, find the address in the router app. If the host is not on the LAN, read the logs on the boot drive, or connect a cable for one boot.
-
-### Run the plays on the fresh host
-
-In `ansible/`, with `LAN_ADDRESS` set to the fresh host's address:
-
-```bash
-ansible-playbook playbooks/bootstrap.yml -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --ask-become-pass
-ssh -o BatchMode=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" 'sudo -n true && echo sudo-ok'
-ansible-playbook playbooks/services.yml -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
-```
-
-The services play joins the tailnet. 1Password can ask more than once to approve the read of the key. If the site requires an exit node, check for pending approval in the Tailscale Admin Console.
-
-### Restore Homebridge
-
-Restore the data before any Homebridge container starts, so that the Apple Home pairings stay:
-
-```bash
-scp "${BACKUP_DIR:?}/homebridge.tgz" "${LAB_USER:?}@${TAILNET_HOST:?}:/tmp/"
-ssh "${LAB_USER:?}@${TAILNET_HOST:?}" 'sudo mkdir -p "${HOME:?}/homebridge" && sudo tar xzpf /tmp/homebridge.tgz -C "${HOME:?}/homebridge" && rm /tmp/homebridge.tgz'
-```
-
-Compare the pairing counts on the host with `pairing-baseline.txt` before you continue.
+Restore external state and check the extracted data, ownership and modes before starting anything. Keep rollback copies; never run two copies with the same HomeKit identity. Do not overlay a configuration snapshot on a full restore. For config-only recovery, [restore a verified snapshot](../reference/home-assistant.md#restore-a-snapshot) and recover omitted state before starting.
 
 ### Deploy the apps
 
-Unlock 1Password. In `ansible/`, direnv runs `ansible/.envrc`, which loads the Homebridge secrets from the configured 1Password Environment. If direnv shows an error, run `direnv allow` in `ansible/`, and check that the root `.envrc` sets `OP_ACCOUNT`. The Homebridge play keeps a restored `config.json`. It renders the template only if the file is missing or you explicitly request a replacement. For an encrypted configuration snapshot, [restore both services](home-display.md#restore-a-snapshot) before starting either container.
-
-Run Homebridge first, then all apps:
+Unlock 1Password and run from `ansible/` with direnv allowed. Homebridge keeps a restored `config.json` unless replacement is requested. Home Assistant writes managed `configuration.yaml` and removes legacy `http.yaml`; reconcile needed local settings before deploying.
 
 ```bash
-ansible-playbook playbooks/apps.yml -l "${LAB_HOST:?}" --tags homebridge
-ansible-playbook playbooks/apps.yml -l "${LAB_HOST:?}"
+strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
-The Home Assistant role waits 120 s for port 8123. A first start can take longer. If the wait stops the play, run the same command again. The compose file has not changed, so the container is not made again.
+Check HA integrations, automations and expected history; existing Homebridge Apple Home pairings; and Scrypted's camera and HomeKit function, as applicable. Stop on missing state; do not initialize or re-pair around a bad restore.
 
 ## Troubleshooting
 
-### SSH Connection Refused
-
-```bash
-# Check that the host is on the LAN
-ping "${LAB_HOST:?}.local"
-```
-
-Make sure that Raspberry Pi Imager enabled SSH with the Mac's public key. Remove old host keys with `ssh-keygen -R`.
-
-### Locale Warnings
-
-These are expected on fresh Raspberry Pi OS. The locale role fixes them.
-
-### Tailscale Auth Failed
-
-1. Generate a new one-time auth key at https://login.tailscale.com/admin/settings/keys.
-2. Replace the key in the 1Password field referenced by `tailscale_auth_key`.
-3. Run the services play again.
-
-If the play stops with `lookup_plugin.pipe(op read …) returned 1`, unlock 1Password, test the key (see [Get the Tailscale key](#get-the-tailscale-key)), and run the play again.
+- **SSH refused:** Check the address and whether SSH is enabled at the console. Do not remove host keys to fix a refused connection.
+- **Tailscale join failed:** Unlock 1Password and [test the key without printing it](../reference/secrets.md#test-the-key-without-showing-it). Replace an expired or used key and rerun only the services play.
+- **HA startup timeout:** Check the container before retrying; the role waits 120 seconds for HA's port, and first start may take longer.

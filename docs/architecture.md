@@ -1,56 +1,60 @@
-# Architecture Overview
+# Architecture
 
-## Topology
+## Direct LAN access
 
-The Pi hosts containerized services. Clients use the local network or an authorized Tailscale connection. Office uses a dedicated SSH tunnel rather than a public listener.
-
-## Home display: how it works
-
-The editable Home Assistant dashboard remains a separate fallback. Dashed lines show the [Office connection](../apps/apartment-dashboard/README.md#office-on-a-mac). The offline frame starts independently.
+Debian runs host functions such as Wi-Fi, SSH and time sync. Stay with Docker Compose, not Kubernetes. Discovery and HomeKit pairing stay on the LAN, outside any web proxy.
 
 ```mermaid
 flowchart LR
-    browser[Browser] -->|Edit dashboard| ha
-    browser -->|Edit settings| hb
-    subgraph pi[Raspberry Pi]
-        ha[Home Assistant] --> haData[(Dashboard and device settings)]
-        hb[Homebridge] --> hbData[(Settings and pairings)]
-        ha -.->|Selected readings| gateway[Office]
-        gateway -.->|Approved light commands| ha
-    end
-    subgraph frame[Photo frame]
-        power[Wall power] --> android[Android Home]
-        android --> recovery[Recovery menu]
-        recovery -->|Automatic startup| display[Native display]
-        display -->|Top-right button| recovery
-        recovery -->|Open stock app| stock[Frameo]
-    end
-    mac[Mac laptop] -->|Signed updates over ADB| android
-    mac -.->|Ego via SSH tunnel| gateway
+    accTitle: Direct LAN connections from the Mac
+    accDescr: The Mac reached Home Assistant over HTTP and the Homebridge TLS listener, without verifying the Homebridge UI.
+    mac["Mac on the LAN"] -->|"HTTP 8123"| ha["Home Assistant"]
+    mac -->|"HTTPS 8581"| hb["Homebridge admin UI"]
 ```
 
-### When power returns
+The arrows show direct connections, not successful login or trust checks. The [site guide](sites/arpigesh.md) records what worked and the separate LAN HTTPS target.
 
-When **Home display** is the default Android Home app, it briefly shows recovery controls, then opens the local screen without Wi-Fi or a connected Mac. Keep Frameo installed so you can switch back.
+## Proposed service access — not deployed
 
-### Where changes live
+```mermaid
+flowchart LR
+    accTitle: Proposed service access, household DNS and optional exit routing
+    accDescr: LAN clients use Caddy with DNS-01 certificates. Away clients use separate private Serve ports for Home Assistant and Homebridge admin. The Pi runs the Compose apps with persistent data and issuer state. The router alone handles household DNS, exact service records and the Pi reservation. Pi exit routing stays blocked pending non-Pi DNS proof, including for optional Apple TV use away.
+    subgraph access["Service access"]
+        lan["LAN clients"] -->|"HTTPS: homeassistant.lan.&lt;domain&gt; or homebridge.lan.&lt;domain&gt;"| caddy
+        away["Approved devices away"] -->|"HA HTTPS port"| serveha
+        away -->|"Admin HTTPS port"| servehb
+        subgraph pi["Pi"]
+            serveha["Private Serve: HA"] -->|"Loopback HTTP"| ha
+            servehb["Private Serve: admin"] --> admin
+            subgraph apps["Compose: persistent app data and Caddy issuer state"]
+                caddy["Caddy LAN: ACME DNS-01"] -->|"Trusted: loopback HTTP"| ha["Home Assistant"]
+                caddy -->|"Admin: verified loopback TLS"| hb["Homebridge admin"]
+                admin["Caddy admin loopback"] -->|"Verified loopback TLS"| hb
+            end
+        end
+    end
+    subgraph dns["Household DNS"]
+        clients["LAN clients"] --> router["Router: ordinary DNS, exact service records, Pi IPv4 reservation"]
+        router --> records["Exact LAN answers: homeassistant.lan.&lt;domain&gt; and homebridge.lan.&lt;domain&gt;"]
+    end
+    subgraph exit["Optional exit routing"]
+        opted["Approved away devices, optionally Apple TV"] -.->|"Only after non-Pi DNS proof"| blocked["Pi exit: blocked"]
+    end
+```
 
-Home Assistant saves UI and CLI edits on the Pi. Ansible manages the services without replacing saved dashboards, Homebridge settings or Apple Home pairings. Keep private layout inputs and encrypted backups outside Git. The frame uses the same signing key for each update. ADB is for maintenance, not startup.
+The router remains the household resolver. If it cannot answer the two exact service names locally, leave the existing setup in place. The Pi is neither primary nor secondary DNS. Away service access does not use an exit node or subnet routing. See the [LAN proposal](sites/arpigesh.md#lan-https-target--not-deployed), [tailnet gates](reference/tailscale.md#serve) and [trial retirement runbook](runbooks/retire-trial.md).
 
-### How the dashboard will connect
+## Restore order
 
-Office uses one always-on Compose service on Pi loopback, with `restart: unless-stopped`. The laptop opens a temporary SSH tunnel and pairs in Ego. Closing the tunnel leaves the service running. The gateway keeps HA credentials on the Pi, limits controls to verified Office lights and discards pending commands on reconnect. Speaker status requires separate identity verification.
+```mermaid
+flowchart LR
+    accTitle: Pi rebuild and restore order
+    accDescr: Verify backups before rebuilding the Pi. Restore all app data before starting services, then verify data and pairings.
+    backup["Verify full app backups"] --> host["Rebuild the Pi"]
+    host --> mounts["Restore app mounts"]
+    mounts --> start["Start the apps"]
+    start --> verify["Verify data and pairings"]
+```
 
-See the [home display runbook](runbooks/home-display.md) for editing, recovery and backups.
-
-## Network Access
-
-| Method | Pattern | Use Case |
-|--------|---------|----------|
-| Tailscale MagicDNS | `<hostname>` | Primary access |
-| Tailscale FQDN | `<hostname>.<tailnet>.ts.net` | Explicit/scripting |
-| Local mDNS | `<hostname>.local` | Same LAN only |
-
-## Sites
-
-- [Site guide](sites/arpigesh.md) - Hosts and services
+Git owns provisioning, not the running app data. Follow the [rebuild runbook](runbooks/bootstrap.md#rebuild-an-existing-host) for a full restore; [encrypted snapshots](reference/home-assistant.md#encrypted-snapshots) are for configuration recovery.

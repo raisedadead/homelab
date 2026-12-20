@@ -12,18 +12,13 @@ Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` canno
 
 ## Secrets
 
-- Keep the Home Assistant admin token off the frame. See [Home Assistant](home-assistant.md#change-a-name-with-hass-cli) and [home-dashboard](../runbooks/home-display.md).
-- `scripts/home-snapshot init` creates the local snapshot age identity once. Retain it for recovery.
-- `scripts/home-frame-sign` reads the encrypted Android keystore and password. Keep the same signing key for all Frame updates.
-
-### LAN gateway
-
-The [public gateway image](../runbooks/home-display.md#release-the-lan-gateway) needs no registry account, personal access token or local signing key. Only the manual release workflow on protected `main` publishes, using `GITHUB_TOKEN` and GitHub attestations. On approved deploys, the operator uses GitHub CLI for the attestation API only. The target pulls anonymously. Keep Home Assistant credentials and private display data outside the image.
+- Use 1Password references for [hass-cli](home-assistant.md#change-a-name-with-hass-cli) and the [native dashboard](home-assistant.md#native-dashboard).
+- Keep the original age identity in 1Password for [encrypted snapshot recovery](home-assistant.md#encrypted-snapshots).
 
 ### OpenTofu
 
 - Review `terraform/.envrc`, `terraform/backend.refs` and `terraform/<stack>/op.refs` before entering a stack folder after a pull. See the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
-- Refs files use `NAME=op://...`, not secret values. Each stack's `.envrc` runs `op inject` through direnv. `OP_ACCOUNT` selects the account for injection and the `bootstrap` stack's `onepassword` provider.
+- Refs files contain 1Password references, not secret values. Each stack's `.envrc` runs `op inject` through direnv. `OP_ACCOUNT` selects the account for injection and the `bootstrap` stack's `onepassword` provider.
 - Supply the Cloudflare root token, account and zone IDs, state passphrase and Tailscale OAuth credentials and DNS inputs privately. `bootstrap` creates the R2 state and backup credentials and the scoped DNS token.
 - Use the root token only for `bootstrap`. Create it in the Cloudflare dashboard: `cf` OAuth cannot grant Account API Tokens Write. Grant Account API Tokens and Workers R2 Storage read/edit on the target account, and DNS read/edit and Zone read only on the target zone.
 
@@ -41,7 +36,7 @@ To change a value, open **Developer > View Environments** in 1Password, edit the
 
 ### Make a new key
 
-Generate a one-time, pre-approved key with `tag:services` in the [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys). Save it to the 1Password field referenced by `tailscale_auth_key` in the target inventory.
+Generate a one-time, pre-approved key with the site's configured tags in the [Tailscale Admin Console](https://login.tailscale.com/admin/settings/keys). Save it to the 1Password field referenced by `tailscale_auth_key` in the target inventory.
 
 ### Test the key without showing it
 
@@ -57,11 +52,7 @@ ansible localhost -m ansible.builtin.debug -e "target=${INVENTORY_HOST:?}" -a "m
 
 ### Run the services play
 
-```bash
-make services SITE="${SITE:?}"
-```
-
-If a join stops with `lookup_plugin.pipe(op read …) returned 1`, unlock 1Password, test the key and run the play again.
+Use the [bootstrap runbook](../runbooks/bootstrap.md#3-run-the-plays) to target only the intended host. If the 1Password lookup fails, unlock 1Password, test the key and rerun the services play.
 
 ## Security Notes
 
