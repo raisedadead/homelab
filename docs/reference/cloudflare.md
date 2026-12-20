@@ -8,7 +8,7 @@ Use the account and zone IDs from the private operator configuration. Check the 
 
 ## DNS records
 
-Review the name, type, content, proxy setting and TTL of each changed `cloudflare_dns_record`. Public DNS can disclose a private address. A record alone neither makes the address reachable nor confirms that a service is running.
+Complete the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) before applying DNS changes. Review each record's name, type, content, proxy setting and TTL. A DNS-only record publishes the target address, even if it is private. DNS alone does not open a route or port, or prove a service is up.
 
 ## Stacks
 
@@ -20,7 +20,7 @@ Review the name, type, content, proxy setting and TTL of each changed `cloudflar
 
 ## Backup bucket
 
-Limit the backup token to object reads and writes in the backup bucket. Review object expiration and unfinished multipart upload rules before changing retention. Removing `cloudflare_r2_bucket_lifecycle.backups` from the stack leaves the rules on the bucket. To retire them, delete them in the Cloudflare dashboard.
+The backup token can only read and write objects in the backup bucket. The stack expires daily Homebridge backup objects after 30 days and aborts unfinished multipart uploads after one day. Those rules do not create backups or test restores. Verify the live lifecycle after a retention change; removing the resource from the stack does not prove the rules are gone.
 
 ## Import blocks
 

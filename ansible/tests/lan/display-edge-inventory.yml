@@ -1,7 +1,0 @@
----
-lan:
-  mode: display-edge
-  zone: lan.example.test
-  address: 172.29.74.2
-  clients:
-    restricted: [172.29.74.33/32, 172.29.74.48/28]

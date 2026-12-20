@@ -19,7 +19,7 @@ help: ## Show this help
 	@echo "  source $(VENV)/bin/activate           # Activate venv"
 	@echo "  make ping                             # Test connection"
 	@echo "  make bootstrap HOST=home"
-	@echo "  make site                             # Full deployment"
+	@echo "  make site                             # Deploy base, services and Home Assistant"
 
 .PHONY: install
 install: ## Install ansible and dependencies using uv
@@ -65,12 +65,8 @@ apps: ## Deploy applications
 	ansible-playbook playbooks/apps.yml -i inventories/$(SITE)/hosts.yml
 
 .PHONY: site
-site: ## Full site deployment
+site: ## Deploy base, services and Home Assistant
 	ansible-playbook playbooks/site.yml -i inventories/$(SITE)/hosts.yml
-
-.PHONY: lan-lab
-lan-lab: ## Rehearse local DNS, time and HTTPS with fictional services
-	@tests/lan/rehearse
 
 .PHONY: lint
 lint: ## Run ansible-lint on playbooks
