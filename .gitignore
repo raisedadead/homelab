@@ -28,7 +28,6 @@ terraform.rc
 # Ansible
 ansible/.ansible/
 ansible/.venv/
-ansible/uv.lock
 ansible/*.retry
 ansible/.vault_pass
 

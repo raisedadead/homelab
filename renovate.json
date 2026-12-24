@@ -2,12 +2,25 @@
   "extends": [
     "github>raisedadead/renovate-config"
   ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  },
   "packageRules": [
     {
       "matchFileNames": [
         "terraform/**"
       ],
       "automerge": false
+    },
+    {
+      "matchManagers": [
+        "terraform"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "enabled": false
     },
     {
       "matchPackageNames": [

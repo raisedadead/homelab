@@ -16,7 +16,7 @@ This page gives the one way to change each part, for people and for agents.
 ## Rules
 
 1. Merge the change to `main` first. Then apply it from `main`, with one checkout for the whole command.
-2. Use the standard commands. Do not write a shell script or a `justfile` around them.
+2. Use the standard commands. Do not write a shell script, a `Makefile` or a `justfile` around them.
 3. Put the check of a deploy in the role, so that a bad deploy fails by itself.
 4. Do a dry run first: `tofu plan`, or `ansible-playbook --check --diff`. The Ansible dry run needs a host that already has Docker and Tailscale; for a new host, use the [rehearsal](../runbooks/bootstrap.md#rehearse-before-erasing).
 5. Read the dry run. Stop if it shows a change that you did not expect.

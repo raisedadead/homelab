@@ -6,11 +6,13 @@ See [Architecture](../architecture.md) for topology and the [site guide](../site
 
 ```bash
 cd ansible
-make install
+uv sync --locked
+uv run ansible-galaxy install -r requirements.yml --force -p .ansible/roles
+uv run ansible-galaxy collection install -r requirements.yml --force -p .ansible/collections
 direnv allow
 ```
 
-`make install` uses `uv`. direnv adds `.venv/bin` to `PATH`, sets `ANSIBLE_INVENTORY` and loads the Homebridge environment from 1Password. Set `OP_ACCOUNT` in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets).
+`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv adds `.venv/bin` to `PATH`, sets `ANSIBLE_INVENTORY` and loads the Homebridge environment from 1Password. Set `OP_ACCOUNT` in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets).
 
 ## Playbooks
 
@@ -27,7 +29,7 @@ direnv allow
 `site.yml` selects apps as `apps.yml` does. App tags do not bypass eligibility.
 
 > [!WARNING]
-> `site.yml`, `apps.yml`, `make site` and `make apps` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped. For a change to the host only, leave the apps alone:
+> `site.yml` and `apps.yml` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped. For a change to the host only, leave the apps alone:
 >
 > ```bash
 > ansible-playbook playbooks/site.yml -l "${TARGET:?}" --tags bootstrap,services
@@ -41,9 +43,9 @@ Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#stri
 ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}" --list-hosts
 ```
 
-Without a limit, maintenance targets the entire inventory. Updates and reboots default to one host at a time, not one host total. `make check`, `make update` and `make reboot` use the whole inventory selected by `SITE`; `HOST` limits only `make bootstrap`. Use `ansible-playbook -l` for single-host maintenance.
+Without a limit, maintenance targets the entire inventory. Updates and reboots default to one host at a time, not one host total. Use `ansible-playbook -l` for single-host maintenance.
 
-For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `make bootstrap` alone. It covers SSH verification, LAN targeting, sudo, enrollment and recovery.
+For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `bootstrap.yml` alone. It covers SSH verification, LAN targeting, sudo, enrollment and recovery.
 
 ## Tailscale enrollment
 

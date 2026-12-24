@@ -67,12 +67,11 @@ jobs:
           enable-cache: false
       - name: Install the tools
         run: |
-          make install
+          uv sync --locked
+          uv run ansible-galaxy install -r requirements.yml --force -p .ansible/roles
+          uv run ansible-galaxy collection install -r requirements.yml --force -p .ansible/collections
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Lint
         run: ansible-lint
       - name: Check the syntax of each playbook
-        run: |
-          for playbook in playbooks/*.yml playbooks/maintenance/*.yml; do
-            ansible-playbook --syntax-check -i inventories/arpigesh/hosts.yml "$playbook"
-          done
+        run: ansible-playbook --syntax-check -i inventories/arpigesh/hosts.yml playbooks/*.yml playbooks/maintenance/*.yml
