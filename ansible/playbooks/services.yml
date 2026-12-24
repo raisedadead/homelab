@@ -18,6 +18,9 @@
     - role: services/tailscale
       tags: [services, tailscale]
 
+    - role: services/traefik
+      tags: [services, traefik]
+
   post_tasks:
     - name: Display services status
       ansible.builtin.debug:
@@ -25,4 +28,5 @@
           - "Services deployed on {{ inventory_hostname }}"
           - "Docker: installed"
           - "Tailscale: connected"
+          - "Traefik: deployed"
       tags: always

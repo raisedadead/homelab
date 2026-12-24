@@ -1,0 +1,29 @@
+---
+- name: Deploy the Cloudflare DNS token
+  ansible.builtin.copy:
+    content: "{{ traefik_cloudflare_dns_token | trim }}"
+    dest: "{{ traefik_secrets_dir }}/cloudflare_dns_token"
+    mode: "0600"
+    owner: root
+    group: root
+  no_log: true
+  notify: Restart Traefik
+
+- name: Deploy static and route configuration
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ traefik_config_dir }}/{{ item }}"
+    mode: "0644"
+    owner: root
+    group: root
+  loop:
+    - traefik.yml
+    - dynamic.yml
+  notify: Restart Traefik
+
+- name: Deploy docker-compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ traefik_deploy_dir }}/docker-compose.yml"
+    mode: "0644"
+  register: traefik_compose

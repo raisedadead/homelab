@@ -1,0 +1,7 @@
+---
+- name: Restart Traefik
+  community.docker.docker_container:
+    name: "{{ traefik_container_name }}"
+    state: started
+    restart: true
+  when: not traefik_compose.changed

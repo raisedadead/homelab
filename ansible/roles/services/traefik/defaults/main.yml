@@ -1,0 +1,19 @@
+---
+traefik_version: "v3.8.3"
+traefik_deploy_dir: /opt/traefik
+traefik_config_dir: "{{ traefik_deploy_dir }}/config"
+traefik_secrets_dir: "{{ traefik_deploy_dir }}/secrets"
+traefik_acme_dir: "{{ traefik_deploy_dir }}/acme"
+traefik_container_name: traefik
+traefik_https_port: 443
+
+traefik_domain: home.mrugesh.net
+
+traefik_acme_ca: production
+traefik_acme_ca_servers:
+  staging: https://acme-staging-v02.api.letsencrypt.org/directory
+  production: https://acme-v02.api.letsencrypt.org/directory
+
+traefik_cloudflare_dns_token: ""
+
+traefik_routes: []

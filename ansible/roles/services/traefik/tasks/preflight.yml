@@ -1,0 +1,14 @@
+---
+- name: Stop on a missing Cloudflare DNS token
+  ansible.builtin.assert:
+    that:
+      - traefik_cloudflare_dns_token | default('', true) | trim | length > 0
+    quiet: true
+  no_log: true
+
+- name: Stop on an unknown certificate service
+  ansible.builtin.assert:
+    that:
+      - traefik_acme_ca in traefik_acme_ca_servers
+    fail_msg: "traefik_acme_ca must be staging or production"
+    quiet: true

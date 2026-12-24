@@ -1,0 +1,18 @@
+---
+- name: Create Traefik directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+    owner: root
+    group: root
+  loop:
+    - path: "{{ traefik_deploy_dir }}"
+      mode: "0755"
+    - path: "{{ traefik_config_dir }}"
+      mode: "0755"
+    - path: "{{ traefik_secrets_dir }}"
+      mode: "0700"
+    - path: "{{ traefik_acme_dir }}"
+      mode: "0700"
+  register: traefik_directories

@@ -14,6 +14,12 @@
         "homebridge/homebridge"
       ],
       "automerge": false
+    },
+    {
+      "matchPackageNames": [
+        "traefik"
+      ],
+      "automerge": false
     }
   ],
   "customManagers": [
@@ -40,6 +46,17 @@
       "depNameTemplate": "home-assistant/home-assistant",
       "datasourceTemplate": "docker",
       "registryUrlTemplate": "https://ghcr.io"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/ansible/roles/services/traefik/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "traefik_version:\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "traefik",
+      "datasourceTemplate": "docker"
     }
   ]
 }

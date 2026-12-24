@@ -1,0 +1,60 @@
+---
+- name: Wait for the certificate
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      openssl s_client -connect 127.0.0.1:{{ traefik_https_port }} -servername {{ traefik_domain }} </dev/null 2>/dev/null
+      | openssl x509 -noout -issuer
+    executable: /bin/bash
+  register: traefik_certificate
+  changed_when: false
+  failed_when: false
+  until: >-
+    "Let's Encrypt" in traefik_certificate.stdout
+    and (('STAGING' in traefik_certificate.stdout) == (traefik_acme_ca == 'staging'))
+  retries: 60
+  delay: 5
+
+- name: Stop when the certificate did not arrive
+  ansible.builtin.assert:
+    that:
+      - "\"Let's Encrypt\" in traefik_certificate.stdout"
+      - ('STAGING' in traefik_certificate.stdout) == (traefik_acme_ca == 'staging')
+    fail_msg: "No {{ traefik_acme_ca }} certificate after 5 minutes. Read: docker logs {{ traefik_container_name }}"
+    quiet: true
+
+- name: Find the services that run
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    validate_certs: false
+  loop: "{{ traefik_routes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: traefik_backends
+  failed_when: false
+
+- name: Open each running service by name
+  ansible.builtin.uri:
+    url: "https://{{ item.item.name }}.{{ traefik_domain }}/"
+    validate_certs: "{{ traefik_acme_ca == 'production' }}"
+  loop: "{{ traefik_backends.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: item.status != -1
+  register: traefik_service
+  until: traefik_service.status == 200
+  retries: 6
+  delay: 5
+
+- name: Refuse an unknown name
+  ansible.builtin.uri:
+    url: "https://unknown.{{ traefik_domain }}/"
+    validate_certs: "{{ traefik_acme_ca == 'production' }}"
+    status_code: 404
+
+- name: Send HTTP to HTTPS
+  ansible.builtin.uri:
+    url: "http://{{ traefik_routes[0].name }}.{{ traefik_domain }}/"
+    follow_redirects: none
+    status_code: 301
+  when: traefik_routes | length > 0

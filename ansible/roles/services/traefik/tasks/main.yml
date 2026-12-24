@@ -1,0 +1,17 @@
+---
+- name: Check the settings
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Setup directories
+  ansible.builtin.include_tasks: directories.yml
+
+- name: Setup configuration files
+  ansible.builtin.include_tasks: config.yml
+
+- name: Deploy container
+  ansible.builtin.include_tasks: deploy.yml
+  when: not (ansible_check_mode and traefik_directories.changed)
+
+- name: Verify the names and the certificate
+  ansible.builtin.include_tasks: verify.yml
+  when: not ansible_check_mode

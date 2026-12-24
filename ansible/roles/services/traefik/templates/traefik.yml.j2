@@ -1,0 +1,38 @@
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+log:
+  level: INFO
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":{{ traefik_https_port }}"
+    http:
+      aliasHeadersStrategy: delete
+      tls:
+        certResolver: cloudflare
+        domains:
+          - main: "{{ traefik_domain }}"
+            sans:
+              - "*.{{ traefik_domain }}"
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+
+certificatesResolvers:
+  cloudflare:
+    acme:
+      storage: /acme/acme-{{ traefik_acme_ca }}.json
+      caServer: {{ traefik_acme_ca_servers[traefik_acme_ca] }}
+      dnsChallenge:
+        provider: cloudflare

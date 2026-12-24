@@ -1,0 +1,31 @@
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+{% if traefik_routes %}
+
+http:
+  routers:
+{% for route in traefik_routes %}
+    {{ route.name }}:
+      rule: "Host(`{{ route.name }}.{{ traefik_domain }}`)"
+      entryPoints:
+        - websecure
+      service: {{ route.name }}
+{% endfor %}
+  services:
+{% for route in traefik_routes %}
+    {{ route.name }}:
+      loadBalancer:
+        servers:
+          - url: "{{ route.url }}"
+{% if route.skip_tls_verify | default(false) %}
+        serversTransport: self-signed
+{% endif %}
+{% endfor %}
+{% if traefik_routes | selectattr('skip_tls_verify', 'defined') | selectattr('skip_tls_verify') | list %}
+  serversTransports:
+    self-signed:
+      insecureSkipVerify: true
+{% endif %}
+{% endif %}

@@ -1,0 +1,16 @@
+---
+- name: Deploy Traefik container
+  community.docker.docker_compose_v2:
+    project_src: "{{ traefik_deploy_dir }}"
+    state: present
+    pull: always
+    recreate: auto
+
+- name: Flush handlers (restart if needed)
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for Traefik to listen
+  ansible.builtin.wait_for:
+    port: "{{ traefik_https_port }}"
+    delay: 5
+    timeout: 120
