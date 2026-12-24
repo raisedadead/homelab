@@ -85,6 +85,28 @@ resource "cloudflare_account_token" "dns" {
   }
 }
 
+resource "cloudflare_account_token" "acme_dns" {
+  account_id = var.cloudflare_account_id
+  name       = "homelab-acme-dns"
+
+  policies = [{
+    effect = "allow"
+    permission_groups = [
+      for id in concat(local.permission_group_ids.dns_write, local.permission_group_ids.zone_read) : { id = id }
+    ]
+    resources = jsonencode({
+      "com.cloudflare.api.account.zone.${var.cloudflare_zone_id_mrugesh_net}" = "*"
+    })
+  }]
+
+  lifecycle {
+    precondition {
+      condition     = local.permission_groups_found
+      error_message = "Expected exactly one permission group for each name in local.permission_group_names."
+    }
+  }
+}
+
 resource "onepassword_item" "tfstate" {
   vault    = data.onepassword_vault.cli.uuid
   title    = "Homelab-Tofu-State-R2"
@@ -108,4 +130,11 @@ resource "onepassword_item" "dns" {
   title    = "Homelab-Tofu-DNS-Token"
   category = "password"
   password = cloudflare_account_token.dns.value
+}
+
+resource "onepassword_item" "acme_dns" {
+  vault    = data.onepassword_vault.cli.uuid
+  title    = "Homelab-ACME-DNS-Token"
+  category = "password"
+  password = cloudflare_account_token.acme_dns.value
 }
