@@ -43,7 +43,7 @@ flowchart LR
     end
 ```
 
-The router remains the household resolver. If it cannot answer the two exact service names locally, leave the existing setup in place. The Pi is neither primary nor secondary DNS. Away service access does not use an exit node or subnet routing. See the [LAN proposal](sites/arpigesh.md#lan-https-target--not-deployed), [tailnet gates](reference/tailscale.md#serve) and [trial retirement runbook](runbooks/retire-trial.md).
+The router remains the household resolver. If it cannot answer the two exact service names locally, leave the existing setup in place. The Pi is neither primary nor secondary DNS. Away service access does not use an exit node or subnet routing. See the [LAN proposal](sites/arpigesh.md#lan-https-target--not-deployed) and [tailnet gates](reference/tailscale.md#serve).
 
 ## Restore order
 

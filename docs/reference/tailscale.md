@@ -38,7 +38,7 @@ Use HTTP only over loopback for the two proposed Serve targets. Do not bypass HT
 tailscale serve status
 ```
 
-Do not reset Serve. Retire an exact trial route only after identifying it and preserving shared handlers; see the [retirement runbook](../runbooks/retire-trial.md).
+Do not reset Serve. Remove one exact route at a time and keep the shared handlers.
 
 ## Notes
 

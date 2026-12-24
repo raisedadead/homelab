@@ -9,19 +9,17 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. Wi-F
 | Home Assistant | 2026.12.2. Direct HTTP GET on port `8123` returned `200` from the Mac and on Pi loopback. Use the [native dashboard](../reference/home-assistant.md#native-dashboard). |
 | Homebridge | 2.5.1. Docker reported healthy. Direct UI port `8581` gave an empty HTTP reply and presented a self-signed certificate over HTTPS. Its loopback IP SAN verified offline with the exact leaf as trust anchor; that did not verify the running UI through a proxy. |
 | Scrypted | Optional; the expected container was absent. See the [camera runbook](../runbooks/scrypted-camera.md). |
-| Caddy | Caddy and the legacy gateway run as separate Compose projects. The proxy config and CA state live under the trial directory, which also holds the gateway's Unix socket, not a Docker socket. The HA HTTPS endpoint uses a short-lived private CA certificate that the Mac trusts but a public CA bundle rejects. That does not establish iPhone or iPad trust. |
+| HTTPS proxy | None. Home Assistant is plain HTTP on port `8123`. |
 
-Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses; Caddy does not protect direct access.
+Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
 
 ## LAN HTTPS target — not deployed
 
-- **Names and DNS.** Keep the router's advertised DNS. Preserve the deployed `ha.lan.<domain>` name and its working HTTPS route, and keep the DNS-only `home.<domain>` management alias at its private target during transition. If the router supports exact local records, have it answer `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` with the reserved Pi IPv4. No wildcard, custom client resolver, zone forwarding or Pi DNS, even as secondary. If exact records are unsupported, stop; leave the existing setup in place.
+- **Names and DNS.** Keep the router's advertised DNS. Nothing listens on port `443` behind the old `ha.lan.<domain>` and `display.lan.<domain>` records; keep them until the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) is complete. Keep the DNS-only `home.<domain>` management alias at its private target during transition. If the router supports exact local records, have it answer `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` with the reserved Pi IPv4. No wildcard, custom client resolver, zone forwarding or Pi DNS, even as secondary. If exact records are unsupported, stop; leave the existing setup in place.
 - **Certificates.** Use public ACME DNS-01 for `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` only. Delegate only their challenge records with scoped credentials. No wildcard certificate, public app addresses or port forwards. Persist Caddy's issuer state and monitor expiry.
-- **Proxy.** Use separate host-networked Caddy with its own config and issuer storage, a LAN IPv4 listener on `443` and no trial socket. Match the same two exact hostnames on that listener. Proxy HA to HTTP `127.0.0.1:8123`; HA must trust forwarded headers only from `127.0.0.1`. Keep Homebridge on HTTPS `127.0.0.1:8581`. Independently verify its self-signed leaf over the trusted admin connection, then configure Caddy to trust that leaf and verify the loopback IP. If the leaf changes or verification fails, leave the route unavailable until reverified. The [away design](../reference/tailscale.md#serve) uses private Serve to HA loopback and a separate admin Serve port to Caddy's loopback admin listener, which applies the same Homebridge TLS check.
+- **Proxy.** Use separate host-networked Caddy with its own config and issuer storage, and a LAN IPv4 listener on `443`. Match the same two exact hostnames on that listener. Proxy HA to HTTP `127.0.0.1:8123`; HA must trust forwarded headers only from `127.0.0.1`. Keep Homebridge on HTTPS `127.0.0.1:8581`. Independently verify its self-signed leaf over the trusted admin connection, then configure Caddy to trust that leaf and verify the loopback IP. If the leaf changes or verification fails, leave the route unavailable until reverified. The [away design](../reference/tailscale.md#serve) uses private Serve to HA loopback and a separate admin Serve port to Caddy's loopback admin listener, which applies the same Homebridge TLS check.
 - **Access gates.** On LAN `443`, restrict the HA virtual host to trusted clients and Homebridge to admins, including when a client changes the requested name on the same IP. Keep the verified direct LAN admin recovery route; deny direct backend ports on both IPv4 and IPv6 to non-admin clients. Check ordinary SSH and Tailscale SSH separately: prove intended admin access and non-admin denials wherever each is reachable. Prove untrusted clients cannot reach either app or SSH and trusted non-admins cannot reach Homebridge by HTTPS or directly.
 - **Client gates.** On each iPhone and iPad, set the Companion internal URL to `https://homeassistant.lan.<domain>` and select home Wi-Fi; test the external Serve HTTPS URL away on the personal tailnet. Verify URL selection, hostname and public trust without prompts, HA app login and dashboard updates, and Homebridge admin login. On the LAN, start with cold DNS caches and internet disconnected: prove the two exact answers and working HTTPS, and verify ordinary DNS still goes to the router. Online DNS-only answers do not prove offline access. Test with Tailscale off, personal and another profile where applicable; stop on any failing client. Keep discovery and existing pairings working.
-
-Back up the working Caddy config and CA state. Follow the [trial retirement runbook](../runbooks/retire-trial.md); do not remove the trial until independent HA HTTPS works on the required clients.
 
 ## Service changes
 
@@ -76,7 +74,7 @@ Apply only after reconciling the HTTP settings and approving the diff:
 strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homeassistant
 ```
 
-Verify direct LAN HTTP and existing HTTPS. Roll back to the saved working config and UI settings if either fails.
+Verify direct LAN HTTP. Roll back to the saved working config and UI settings if it fails.
 
 After a rebuild, in **Settings > System > Network > HTTP server**, turn on **Enable IP banning**, turn off **Unlimited login attempts**, and set **Login attempts before ban** to **5**. Set this in the UI, not in the template.
 
