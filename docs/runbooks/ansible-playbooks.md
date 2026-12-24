@@ -19,7 +19,7 @@ direnv allow
 | Playbook | Purpose | Tags |
 |---|---|---|
 | `bootstrap.yml` | Set up user, SSH, locale and hostname on a reachable host | `user`, `ssh`, `locale`, `hostname` |
-| `services.yml` | Install Docker, Tailscale and the Traefik proxy | `docker`, `tailscale`, `traefik` |
+| `services.yml` | Install Docker, Tailscale, the landing page and the Traefik proxy | `docker`, `tailscale`, `landing`, `traefik` |
 | `apps.yml` | Deploy apps selected by `<app>_stack` membership or `deploy_apps` | `apps`, `homeassistant`, `homebridge` |
 | `site.yml` | Import `bootstrap.yml`, `services.yml` and `apps.yml`, in that order | `bootstrap`, `services`, `apps` and role tags |
 | `maintenance/check.yml` | Show system status | — |

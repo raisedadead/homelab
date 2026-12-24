@@ -9,12 +9,14 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It u
 | Home Assistant | 2026.12.2, at `https://homeassistant.home.mrugesh.net` and HTTP port `8123`. |
 | Homebridge | 2.5.1, image `2026-12-11`, at `https://homebridge.home.mrugesh.net`. HTTPS port `8581` presents a self-signed certificate. |
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
+| Landing page | Caddy 2.11.9, at `https://home.mrugesh.net`. |
 
 Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
 
 ## Names on the home network
 
 - `https://homeassistant.home.mrugesh.net` opens Home Assistant, and `https://homebridge.home.mrugesh.net` opens Homebridge.
+- The bare name `https://home.mrugesh.net` opens the [landing page](../runbooks/landing-page.md).
 - HTTP goes to HTTPS, and an unknown name gives `404`.
 - Public DNS and the router answer the names with the home address of the Pi. The records are not proxied.
 - Ports `8123` and `8581` stay open at home, as the way in when the proxy is down.

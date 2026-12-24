@@ -1,6 +1,6 @@
 # HTTPS names
 
-You get Home Assistant at `https://homeassistant.home.mrugesh.net` and Homebridge at `https://homebridge.home.mrugesh.net`, on the home network.
+You get Home Assistant at `https://homeassistant.home.mrugesh.net`, Homebridge at `https://homebridge.home.mrugesh.net` and the [landing page](landing-page.md) at the bare name `home.mrugesh.net`, on the home network.
 
 **[Set up](#set-up)** · **[Add a service](#add-a-service)** · **[Check](#check)** · **[Repair](#repair)** · **[Replace the key](#replace-the-key)** · **[Replace the certificate](#replace-the-certificate)** · **[Undo](#undo)**
 
@@ -58,6 +58,8 @@ The wildcard record and certificate cover the new name. You add no DNS record.
      - name: <name>
        url: http://127.0.0.1:<port>
    ```
+
+   The name is `<name>.home.mrugesh.net`. To use a different name, add the optional `host` field with the full name.
 
 2. [Merge the change to `main`](../reference/changes.md#rules).
 3. From `ansible/`, do a dry run.

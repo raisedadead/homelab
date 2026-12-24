@@ -7,12 +7,13 @@ Debian runs host functions such as Wi-Fi, SSH and time sync. Stay with Docker Co
 ```mermaid
 flowchart LR
     accTitle: Service access on the home network
-    accDescr: A phone or laptop at home asks the router and public DNS for the name, then connects over HTTPS to Traefik on the Pi. Traefik connects to Home Assistant and Homebridge on loopback. Apple Home connects to Homebridge directly, with no proxy.
+    accDescr: A phone or laptop at home asks the router and public DNS for the name, then connects over HTTPS to Traefik on the Pi. Traefik connects to Home Assistant, Homebridge and the landing page on loopback, and uses HTTP port 8080 for the landing page. Apple Home connects to Homebridge directly, with no proxy.
     client["Phone or laptop at home"] -->|"Looks up the name"| dns["Router and public DNS"]
     client -->|"HTTPS"| traefik
     subgraph pi["Pi"]
         traefik["Traefik"] -->|"Loopback HTTP 8123"| ha["Home Assistant"]
         traefik -->|"Loopback HTTPS 8581"| hb["Homebridge"]
+        traefik -->|"Loopback HTTP 8080"| landing["Landing page"]
     end
     apple["Apple Home"] -->|"HomeKit, no proxy"| hb
 ```
