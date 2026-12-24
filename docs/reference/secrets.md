@@ -6,7 +6,7 @@ Ansible and OpenTofu read credentials from 1Password on the operator's laptop at
 
 ## Public repository
 
-Keep credentials, vault and item locators, account identifiers, hostnames, network assignments, device identifiers and inventories out of public docs. Use placeholders such as `<tailnet>` and `<host>`. See [Home Assistant](home-assistant.md#do-not-commit) for configuration, exports and backups.
+Keep credentials, vault and item locators, account identifiers, hostnames, network assignments, device identifiers and inventories out of public docs. Use placeholders such as `<tailnet>` and `<host>`. The [HTTPS names](../runbooks/https-names.md) and the home address of the Pi are the exception: public DNS shows them. See [Home Assistant](home-assistant.md#do-not-commit) for configuration, exports and backups.
 
 Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` cannot recognise every identifier or inventory. Use `gitleaks:allow` only for a confirmed false positive.
 
@@ -19,12 +19,16 @@ Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` canno
 
 - Review `terraform/.envrc`, `terraform/backend.refs` and `terraform/<stack>/op.refs` before entering a stack folder after a pull. See the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
 - Refs files contain 1Password references, not secret values. Each stack's `.envrc` runs `op inject` through direnv. `OP_ACCOUNT` selects the account for injection and the `bootstrap` stack's `onepassword` provider.
-- Supply the Cloudflare root token, account and zone IDs, state passphrase and Tailscale OAuth credentials and DNS inputs privately. `bootstrap` creates the R2 state and backup credentials and the scoped DNS token.
+- Supply the Cloudflare root token, account and zone IDs, state passphrase and Tailscale OAuth credentials and DNS inputs privately. `bootstrap` creates the R2 state and backup credentials, the scoped DNS token and the [DNS token of the proxy](#proxy-dns-token).
 - Use the root token only for `bootstrap`. Create it in the Cloudflare dashboard: `cf` OAuth cannot grant Account API Tokens Write. Grant Account API Tokens and Workers R2 Storage read/edit on the target account, and DNS read/edit and Zone read only on the target zone.
 
 ### Tailscale auth key
 
 `roles/services/tailscale` uses `tailscale_auth_key` to join a new node. The inventory's `pipe` lookup calls `op read` only when a join is needed, not during inventory reads, `--syntax-check`, `--list-tasks` or normal runs on an enrolled node.
+
+### Proxy DNS token
+
+The `services/traefik` role uses `traefik_cloudflare_dns_token` to get and renew the certificate. The inventory's `pipe` lookup calls `op read` when a play runs the role. The role writes the token to a root-only file on the Pi. To change it, see [Replace the key](../runbooks/https-names.md#replace-the-key).
 
 ### Homebridge secrets
 

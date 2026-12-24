@@ -5,7 +5,7 @@
 ## Runbooks
 
 - [Bootstrap and rebuild](runbooks/bootstrap.md) · [Ansible playbooks](runbooks/ansible-playbooks.md)
-- [OpenTofu](runbooks/opentofu.md) · [Mac work tailnet](runbooks/mac-work-tailnet.md) · [Scrypted camera](runbooks/scrypted-camera.md)
+- [HTTPS names](runbooks/https-names.md) · [OpenTofu](runbooks/opentofu.md) · [Mac work tailnet](runbooks/mac-work-tailnet.md) · [Scrypted camera](runbooks/scrypted-camera.md)
 
 ## Reference
 

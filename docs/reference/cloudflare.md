@@ -8,7 +8,7 @@ Use the account and zone IDs from the private operator configuration. Check the 
 
 ## DNS records
 
-Complete the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) before applying DNS changes. Review each record's name, type, content, proxy setting and TTL. A DNS-only record publishes the target address, even if it is private. DNS alone does not open a route or port, or prove a service is up.
+Read the plan, and stop on a deletion that you do not expect. Review each record's name, type, content, proxy setting and TTL. A DNS-only record publishes the target address, even if it is private. DNS alone does not open a route or port, or prove a service is up.
 
 ## Stacks
 
@@ -17,6 +17,17 @@ Complete the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) before app
 | `terraform/bootstrap` | R2 buckets, scoped tokens and their 1Password items | Root token |
 | `terraform/cloudflare` | Zone and DNS records | Scoped DNS token |
 | `terraform/tailscale` | [Tailnet policy and DNS](./tailscale.md#policy-and-dns) | R2 state keys only |
+
+## Tokens
+
+The `bootstrap` stack makes these tokens:
+
+| Token | Access | User |
+|-------|--------|------|
+| `homelab-tofu-state` | Read and write objects in the state bucket | OpenTofu backend |
+| `homelab-tofu-dns` | DNS read and write, Zone read, on one zone | `cloudflare` stack |
+| `homelab-acme-dns` | DNS write, Zone read, on one zone | [HTTPS proxy](../runbooks/https-names.md) |
+| Backup token | Read and write objects in the backup bucket | [Backup bucket](#backup-bucket) |
 
 ## Backup bucket
 

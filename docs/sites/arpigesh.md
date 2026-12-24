@@ -6,20 +6,22 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. Wi-F
 
 | Service | Observed |
 | --- | --- |
-| Home Assistant | 2026.12.2. Direct HTTP GET on port `8123` returned `200` from the Mac and on Pi loopback. Use the [native dashboard](../reference/home-assistant.md#native-dashboard). |
-| Homebridge | 2.5.1. Docker reported healthy. Direct UI port `8581` gave an empty HTTP reply and presented a self-signed certificate over HTTPS. Its loopback IP SAN verified offline with the exact leaf as trust anchor; that did not verify the running UI through a proxy. |
+| Home Assistant | 2026.12.2. `https://ha.home.mrugesh.net` and HTTP port `8123` return `200`. Use the [native dashboard](../reference/home-assistant.md#native-dashboard). |
+| Homebridge | 2.5.1. Docker reports healthy. `https://homebridge.home.mrugesh.net` returns `200`. HTTPS port `8581` presents a self-signed certificate. |
 | Scrypted | Optional; the expected container was absent. See the [camera runbook](../runbooks/scrypted-camera.md). |
-| HTTPS proxy | None. Home Assistant is plain HTTP on port `8123`. |
+| HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
 
 Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
 
-## LAN HTTPS target — not deployed
+## Names on the home network
 
-- **Names and DNS.** Keep the router's advertised DNS. Nothing listens on port `443` behind the old `ha.lan.<domain>` and `display.lan.<domain>` records; keep them until the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) is complete. Keep the DNS-only `home.<domain>` management alias at its private target: Ansible connects through it. If the router supports exact local records, have it answer `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` with the reserved Pi IPv4. No wildcard, custom client resolver, zone forwarding or Pi DNS, even as secondary. If exact records are unsupported, stop; leave the existing setup in place.
-- **Certificates.** Use public ACME DNS-01 for `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` only. Delegate only their challenge records with scoped credentials. No wildcard certificate, public app addresses or port forwards. Persist Caddy's issuer state and monitor expiry.
-- **Proxy.** Use separate host-networked Caddy with its own config and issuer storage, and a LAN IPv4 listener on `443`. Match the same two exact hostnames on that listener. Proxy HA to HTTP `127.0.0.1:8123`; HA must trust forwarded headers only from `127.0.0.1`. Keep Homebridge on HTTPS `127.0.0.1:8581`. Independently verify its self-signed leaf over the trusted admin connection, then configure Caddy to trust that leaf and verify the loopback IP. If the leaf changes or verification fails, leave the route unavailable until reverified. The [away design](../reference/tailscale.md#serve) uses private Serve to HA loopback and a separate admin Serve port to Caddy's loopback admin listener, which applies the same Homebridge TLS check.
-- **Access gates.** On LAN `443`, restrict the HA virtual host to trusted clients and Homebridge to admins, including when a client changes the requested name on the same IP. Keep the verified direct LAN admin recovery route; deny direct backend ports on both IPv4 and IPv6 to non-admin clients. Check ordinary SSH and Tailscale SSH separately: prove intended admin access and non-admin denials wherever each is reachable. Prove untrusted clients cannot reach either app or SSH and trusted non-admins cannot reach Homebridge by HTTPS or directly.
-- **Client gates.** On each iPhone and iPad, set the Companion internal URL to `https://homeassistant.lan.<domain>` and select home Wi-Fi; test the external Serve HTTPS URL away on the personal tailnet. Verify URL selection, hostname and public trust without prompts, HA app login and dashboard updates, and Homebridge admin login. On the LAN, start with cold DNS caches and internet disconnected: prove the two exact answers and working HTTPS, and verify ordinary DNS still goes to the router. Online DNS-only answers do not prove offline access. Test with Tailscale off, personal and another profile where applicable; stop on any failing client. Keep discovery and existing pairings working.
+- `https://ha.home.mrugesh.net` opens Home Assistant, and `https://homebridge.home.mrugesh.net` opens Homebridge.
+- HTTP goes to HTTPS, and an unknown name gives `404`.
+- Public DNS and the router answer the names with the home address of the Pi. The records are not proxied.
+- Ports `8123` and `8581` stay open at home, as the way in when the proxy is down.
+- Away access by these names is not set up.
+
+To deploy, check or repair the names, use the [HTTPS names runbook](../runbooks/https-names.md).
 
 ## Service changes
 
@@ -62,7 +64,7 @@ ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tag
 
 Ansible owns Compose and `configuration.yaml`; edit `roles/apps/homeassistant/templates/configuration.yaml.j2`, not the deployed copy. The role restarts HA when that file changes, removes legacy `http.yaml` and seeds automations, scripts and scenes only when missing. Preserve UI-managed state in the config mount.
 
-The live [HTTP server settings](https://www.home-assistant.io/integrations/http/) are UI-managed, with no YAML `http:` block in the template. Before applying, back up the current config, reconcile any settings still needed from legacy `http.yaml`, and confirm the UI enables forwarded headers with exactly `127.0.0.1` trusted. Do not add proxy YAML.
+The live [HTTP server settings](https://www.home-assistant.io/integrations/http/) are UI-managed, with no YAML `http:` block in the template. Before applying, back up the current config, reconcile any settings still needed from legacy `http.yaml`, and confirm the [proxy settings](#home-assistant-proxy-settings). Do not add proxy YAML.
 
 On a provisioned host, review the dry-run diff privately:
 
@@ -78,7 +80,22 @@ ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tag
 
 Verify direct LAN HTTP. Roll back to the saved working config and UI settings if it fails.
 
-After a rebuild, in **Settings > System > Network > HTTP server**, turn on **Enable IP banning**, turn off **Unlimited login attempts**, and set **Login attempts before ban** to **5**. Set this in the UI, not in the template.
+### Home Assistant proxy settings
+
+Set these in the UI, not in the template. Set them again after a rebuild without a full restore.
+
+> [!WARNING]
+> Home Assistant restarts when you save. If you do not confirm the new settings within 5 minutes, it [goes back to the old ones](https://www.home-assistant.io/integrations/http/).
+
+In **Settings > System > Network**:
+
+1. Under **HTTP server**, turn on **Trust X-Forwarded-For**.
+2. Set **Trusted proxies** to `127.0.0.1` only.
+3. Turn on **Enable IP banning**.
+4. Turn off **Unlimited login attempts**.
+5. Set **Login attempts before ban** to **5**.
+6. Save, and wait for the restart. Log in again as an administrator, and confirm the new settings.
+7. When the [HTTPS names](../runbooks/https-names.md) work, set **Local network** under **Home Assistant URL** to `https://ha.home.mrugesh.net`.
 
 ## Rebuild
 

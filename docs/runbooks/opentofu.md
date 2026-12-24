@@ -17,13 +17,9 @@ Use this runbook to change DNS or tailnet policy, or to create the R2 state buck
 
 Each stack loads `op.refs` and `../backend.refs` through `use_op` in `terraform/.envrc`. That helper calls `op inject`; approve the 1Password read. Keep only `op://` references in these files. See [Secrets Management](../reference/secrets.md#opentofu).
 
-## DNS apply hold
-
-Do not apply any DNS change until the network owner reconciles the private DNS configuration, OpenTofu state and live records, and reviews a fresh plan from that reconciled configuration. Private record mappings are intentionally absent from this repository. An omitted mapping is not authorization to delete a record or remove it from state. Stop if the plan proposes any deletion or replacement caused by an omitted mapping; never apply it automatically. Keep private mappings and state out of Git and shared logs.
-
 ## 1. Plan and apply a stack
 
-For DNS, complete the [DNS apply hold](#dns-apply-hold) before applying.
+Read the plan, and stop on a deletion or replacement that you do not expect. Keep state out of Git and shared logs.
 
 ```sh
 tofu init
@@ -42,7 +38,7 @@ Edit the `cloudflare_dns_record` in the zone file under `terraform/cloudflare/`.
 1. Add the `cloudflare_dns_record` to the zone file.
 2. In `terraform/cloudflare/imports.tf`, add an `import` block and a `record_ids` entry. Match the type and full name; add `content` if more than one record matches.
 3. Run `tofu plan`. Look for the intended record and `1 to import, 0 to add, 0 to change, 0 to destroy`. If the record would change, make the code match the existing record and plan again.
-4. Complete the [DNS apply hold](#dns-apply-hold), then run `tofu apply` and approve only if its plan meets the same criteria.
+4. Run `tofu apply` and approve only if its plan meets the same criteria.
 
 ## 4. First bootstrap apply
 

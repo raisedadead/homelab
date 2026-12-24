@@ -37,7 +37,7 @@ ansible-playbook playbooks/bootstrap.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" 
 ansible-playbook playbooks/services.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
-Bootstrap fixes locale warnings and configures passwordless sudo. Services joins the tailnet; approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key). Check for pending exit-node approval if required. For a new host, [deploy the apps](#deploy-the-apps). For a rebuild, **do not run `site.yml` or `apps.yml` before restoring data**: either can start Home Assistant and Homebridge.
+Bootstrap fixes locale warnings and configures passwordless sudo. Services joins the tailnet; approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key). Check for pending exit-node approval if required. Services also deploys the [HTTPS names](https-names.md), so approve the read of the [proxy DNS token](../reference/secrets.md#proxy-dns-token). For a new host, [deploy the apps](#deploy-the-apps). For a rebuild, **do not run `site.yml` or `apps.yml` before restoring data**: either can start Home Assistant and Homebridge.
 
 ## Rebuild an existing host
 
