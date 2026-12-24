@@ -52,9 +52,8 @@ Bootstrap fixes locale warnings and configures passwordless sudo. Services joins
    |---|---|---|
    | Home Assistant | `/config` | `homeassistant_config_dir` |
    | Homebridge | `/homebridge` | `homebridge_deploy_dir/homebridge` |
-   | Scrypted | `/server/volume` | `scrypted_deploy_dir/volume` |
 
-3. Stop the apps. Copy the full mounts, including dotfiles, preserving numeric owners and permissions. Include HA `.storage`, custom integrations and recorder data, Homebridge `persist/`, `accessories/`, `node_modules/` and UI backups, and all of Scrypted `volume/`. Back up required external stores and extra mounts too. Use a fresh private directory (`0700`) on encrypted storage outside Git. Set `BACKUP_DIR` to it and substitute the source path and a distinct archive name for each mount:
+3. Stop the apps. Copy the full mounts, including dotfiles, preserving numeric owners and permissions. Include HA `.storage`, custom integrations and recorder data, Homebridge `persist/`, `accessories/`, `node_modules/` and UI backups. Back up required external stores and extra mounts too. Use a fresh private directory (`0700`) on encrypted storage outside Git. Set `BACKUP_DIR` to it and substitute the source path and a distinct archive name for each mount:
 
    ```bash
    umask 077
@@ -95,7 +94,7 @@ Unlock 1Password and run from `ansible/` with direnv allowed. Homebridge keeps a
 ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
-Check HA integrations, automations and expected history; existing Homebridge Apple Home pairings; and Scrypted's camera and HomeKit function, as applicable. Stop on missing state; do not initialize or re-pair around a bad restore.
+Check HA integrations, automations and expected history, and existing Homebridge Apple Home pairings. Stop on missing state; do not initialize or re-pair around a bad restore.
 
 ## Troubleshooting
 

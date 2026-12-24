@@ -31,7 +31,7 @@ The `bootstrap` stack makes these tokens:
 
 ## Backup bucket
 
-The backup token can only read and write objects in the backup bucket. The stack expires daily Homebridge backup objects after 30 days and aborts unfinished multipart uploads after one day. Those rules do not create backups or test restores. Verify the live lifecycle after a retention change; removing the resource from the stack does not prove the rules are gone.
+The backup token can only read and write objects in the backup bucket. The stack expires daily Homebridge backup objects after 30 days and aborts unfinished multipart uploads after one day. Those rules do not create backups or test restores. Verify the live lifecycle after a retention change; removing the resource from the stack does not prove the rules are gone. No Ansible play writes to this bucket.
 
 ## Import blocks
 

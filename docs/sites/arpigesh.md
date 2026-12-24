@@ -2,13 +2,12 @@
 
 ## Current state
 
-The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. Wi-Fi carried the only IPv4 default route; NetworkManager used automatic IPv4 at the expected reserved address. The reservation is reported, not verified on the router. Check it against the active interface's MAC, especially before moving to Ethernet. Direct LAN SSH worked with the known host key.
+The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It uses Wi-Fi at `192.168.1.200`. Before you use Ethernet, reserve this address for the Ethernet card on the router.
 
-| Service | Observed |
+| Service | State |
 | --- | --- |
-| Home Assistant | 2026.12.2. `https://homeassistant.home.mrugesh.net` and HTTP port `8123` return `200`. |
-| Homebridge | 2.5.1. Docker reports healthy. `https://homebridge.home.mrugesh.net` returns `200`. HTTPS port `8581` presents a self-signed certificate. |
-| Scrypted | Optional; the expected container was absent. See the [camera runbook](../runbooks/scrypted-camera.md). |
+| Home Assistant | 2026.12.2, at `https://homeassistant.home.mrugesh.net` and HTTP port `8123`. |
+| Homebridge | 2.5.1, image `2026-12-11`, at `https://homebridge.home.mrugesh.net`. HTTPS port `8581` presents a self-signed certificate. |
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
 
 Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
@@ -19,7 +18,6 @@ Home Assistant and Homebridge use Compose host networking and persistent bind mo
 - HTTP goes to HTTPS, and an unknown name gives `404`.
 - Public DNS and the router answer the names with the home address of the Pi. The records are not proxied.
 - Ports `8123` and `8581` stay open at home, as the way in when the proxy is down.
-- Away access by these names is not set up.
 
 To deploy, check or repair the names, use the [HTTPS names runbook](../runbooks/https-names.md).
 

@@ -53,7 +53,7 @@ file=$(scripts/home-snapshot snapshot) && scripts/home-snapshot verify "$file"
 
 SSH streams the config directly into age. Verification decrypts in memory and checks required state, including Homebridge pairing data. Keep verified ciphertext outside Git and retain access to the original vault item.
 
-These on-demand copies contain credentials and are not an atomic backup of both apps. They exclude recorder history, logs, old backups and installed plugins; they do not cover Scrypted or Apple Home automations. For a rebuild, take [full stopped-app backups](../runbooks/bootstrap.md#back-up-each-enabled-app).
+These on-demand copies contain credentials and are not an atomic backup of both apps. They exclude recorder history, logs, old backups and installed plugins; they do not cover Apple Home automations. For a rebuild, take [full stopped-app backups](../runbooks/bootstrap.md#back-up-each-enabled-app).
 
 ### Restore a snapshot
 

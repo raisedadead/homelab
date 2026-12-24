@@ -4,8 +4,6 @@ A Raspberry Pi homelab for Home Assistant and Homebridge. Start with the [site g
 
 [Ansible](ansible/) provisions the host and runs Compose apps. [OpenTofu](terraform/) manages DNS, storage and network resources.
 
-See [dashboard artwork](docs/reference/dashboard-artwork.md) for reusable drawing guidance and fictional assets.
-
 ## Development
 
 This repository is public. Review diffs for private data; a clean scan is not proof they are safe to publish.
