@@ -4,7 +4,7 @@ Use Raspberry Pi Imager, 1Password and the [Ansible setup](ansible-playbooks.md#
 
 ### Strict Ansible SSH
 
-`ansible/ansible.cfg` makes Ansible reject unknown or changed host keys and share no SSH connection. Run the plays below from `ansible/`: Ansible reads that file from the current directory.
+`ansible/ansible.cfg` makes Ansible reject unknown or changed host keys. The plays share one SSH connection, which closes 10 minutes after its last use. Run the plays below from `ansible/`: Ansible reads that file from the current directory. A separate inventory needs the same `ansible_ssh_args` as `inventories/arpigesh/group_vars/all/main.yml`.
 
 ## Quick start
 
@@ -67,7 +67,7 @@ Bootstrap fixes locale warnings and configures passwordless sudo. Services joins
 
 ### Rehearse before erasing
 
-Use an isolated Debian trixie ARM64 OrbStack guest with a separate inventory, the same enabled apps, and fictional settings. No live data, HomeKit identities, tailnet join or production direnv settings. Use cloud-init to set the SSH user, public key and passwordless sudo. Enroll the guest key using its console fingerprint. In a clean shell, put `ansible/.venv/bin` on `PATH`, change to `ansible/` and target only that guest. Run bootstrap with `--skip-tags hostname`, services with `--skip-tags tailscale-configure`, then apps. Require no failed or unreachable hosts and check each app starts. This verifies provisioning, not real app recovery. Remove the disposable guest when done.
+Use an isolated Debian trixie ARM64 OrbStack guest with a separate inventory, the same enabled apps, and fictional settings. No live data, HomeKit identities, tailnet join or production direnv settings. Use cloud-init to set the SSH user, public key and passwordless sudo. Enroll the guest key using its console fingerprint. In a clean shell, put `ansible/.venv/bin` on `PATH`, change to `ansible/` and target only that guest. Run bootstrap with `--skip-tags hostname`, services with `--skip-tags tailscale-configure,traefik`, then apps. Require no failed or unreachable hosts and check each app starts. This verifies provisioning, not real app recovery. Remove the disposable guest when done.
 
 ### Reimage and enroll
 

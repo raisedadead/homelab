@@ -46,3 +46,12 @@
     line: "AcceptEnv {{ ssh_accept_env }}"
     state: present
   notify: Restart sshd
+
+- name: Apply the sshd settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Close the shared connection
+  ansible.builtin.meta: reset_connection
+
+- name: Log in again with the new settings
+  ansible.builtin.ping:

@@ -25,7 +25,7 @@ docker_install_compose_plugin: true
 docker_install_compose: false
 
 ansible_user: "{{ default_user }}"
-ansible_ssh_args: "-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"
+ansible_ssh_args: "-o StrictHostKeyChecking=yes -o ControlMaster=auto -o ControlPersist=10m"
 site_name: arpigesh
 site_timezone: "{{ default_timezone }}"
 site_domain: "{{ default_domain }}"
