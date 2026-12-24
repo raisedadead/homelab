@@ -1,6 +1,6 @@
 # OpenTofu
 
-Use this runbook to change DNS or tailnet policy, or to create the R2 state bucket. Run commands in the [stack folder](../reference/cloudflare.md#stacks), for example `terraform/cloudflare`.
+Use this runbook to change DNS, or to create the R2 state bucket. Run commands in the [stack folder](../reference/cloudflare.md#stacks), for example `terraform/cloudflare`.
 
 ## Preconditions
 

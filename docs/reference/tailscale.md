@@ -1,20 +1,30 @@
 # Tailscale
 
-OpenTofu manages tailnet policy and DNS. Tailscale Serve is a separate, per-node setting.
+The access rules, the DNS settings and Tailscale Serve each have a different owner.
 
-## Policy and DNS
+## Access rules
 
-Change the managed policy and DNS in `terraform/tailscale`, not in the admin console. A later apply can overwrite console edits. See the [OpenTofu runbook](../runbooks/opentofu.md).
+The access rules live in a private repository. That repository is their only owner.
 
-- `policy.hujson.tftpl` contains literal rules; `acl.tf` renders it without inputs. The wildcard grant allows traffic between tailnet devices on all ports. The separate rule limits **Tailscale SSH** to members connecting to tagged service nodes as listed local users. It does not limit ordinary SSH.
+- To change a rule, open a pull request there. A workflow tests the rules. A merge applies them.
+- To undo a change, revert its commit there.
+- Do not change the rules in the admin console. The next merge overwrites that change.
+
+A Tailscale SSH login needs two rules: one that lets the device reach port 22, and one that names the local user. The access rules apply to a Tailscale address, also at home. They do not apply to an address of the home network.
+
+## DNS
+
+Change tailnet DNS in `terraform/tailscale`, not in the admin console. A later apply can overwrite console edits. See the [OpenTofu runbook](../runbooks/opentofu.md).
+
 - `dns.tf` configures MagicDNS, global and split DNS, and a search domain. Resolver addresses come from private inputs. DNS override replaces local resolvers on clients that accept tailnet DNS. The settings do not prove that a resolver is reachable or a name resolves on a given client.
-- Give the OAuth client `policy_file`, `dns`, `devices:core:read` and `devices:posture_attributes`. The two device scopes are required with `policy_file` ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)).
+- `removed.tf` tells OpenTofu to forget the access rules, and not to delete them.
+- Give the OAuth client only the `dns` scope. With `policy_file`, an apply from an old checkout can put old access rules back ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)).
 
 ## Serve
 
 Serve runs on the node, outside OpenTofu. It provides public CA HTTPS on a Tailscale name. Do not use Funnel.
 
-The service `svc:homebridge` is live. It serves the Homebridge UI to the tailnet at `https://homebridge.<tailnet>`, from `https+insecure://127.0.0.1:8581`. The wildcard grant applies to it, so Homebridge login is the access control.
+The service `svc:homebridge` is live. It serves the Homebridge UI to the tailnet at `https://homebridge.<tailnet>`, from `https+insecure://127.0.0.1:8581`. The [access rules](#access-rules) decide which devices reach it. Homebridge also asks for its own login. An admin approves the host of the service by hand.
 
 Away access by the [HTTPS names](../runbooks/https-names.md) is not set up yet.
 

@@ -6,7 +6,8 @@ This page gives the one way to change each part, for people and for agents.
 
 | Part | Tool | Command |
 | --- | --- | --- |
-| Cloudflare and Tailscale settings | OpenTofu, one stack for each provider | `tofu plan`, then `tofu apply` in the stack folder |
+| Cloudflare settings and tailnet DNS | OpenTofu, one stack for each provider | `tofu plan`, then `tofu apply` in the stack folder |
+| Tailnet access rules | The workflow of their [private repository](tailscale.md#access-rules) | A pull request, then its merge |
 | The Pi and its services | Ansible, one role for each service | `ansible-playbook` in `ansible/` |
 | An app or a service in a container | Docker Compose, from the template in its role | The play that has the role |
 | A job that you do more than once | An Ansible playbook in `playbooks/maintenance/` | `ansible-playbook` in `ansible/` |

@@ -16,7 +16,7 @@ Read the plan, and stop on a deletion that you do not expect. Review each record
 |-------|---------|------------------------|
 | `terraform/bootstrap` | R2 buckets, scoped tokens and their 1Password items | Root token |
 | `terraform/cloudflare` | Zone and DNS records | Scoped DNS token |
-| `terraform/tailscale` | [Tailnet policy and DNS](./tailscale.md#policy-and-dns) | R2 state keys only |
+| `terraform/tailscale` | [Tailnet DNS](./tailscale.md#dns) | R2 state keys only |
 
 ## Tokens
 
