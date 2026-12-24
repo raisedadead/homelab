@@ -1,0 +1,16 @@
+---
+services:
+  landing:
+    container_name: {{ landing_container_name }}
+    image: caddy:{{ landing_version }}
+    restart: unless-stopped
+    user: "65534:65534"
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: caddy file-server --root /srv --listen 127.0.0.1:{{ landing_port }}
+    volumes:
+      - {{ landing_deploy_dir }}/site:/srv:ro

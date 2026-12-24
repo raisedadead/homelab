@@ -33,6 +33,12 @@
         "traefik"
       ],
       "automerge": false
+    },
+    {
+      "matchPackageNames": [
+        "caddy"
+      ],
+      "automerge": false
     }
   ],
   "customManagers": [
@@ -69,6 +75,17 @@
         "traefik_version:\\s*\"(?<currentValue>[^\"]+)\""
       ],
       "depNameTemplate": "traefik",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/ansible/roles/services/landing/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "landing_version:\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "depNameTemplate": "caddy",
       "datasourceTemplate": "docker"
     }
   ]

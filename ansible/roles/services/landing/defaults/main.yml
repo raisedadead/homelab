@@ -1,0 +1,5 @@
+---
+landing_version: "2.11.9-alpine"
+landing_deploy_dir: /opt/landing
+landing_container_name: landing
+landing_port: 8080

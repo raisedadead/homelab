@@ -1,0 +1,56 @@
+---
+- name: Create landing page directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+    owner: root
+    group: root
+  loop:
+    - "{{ landing_deploy_dir }}"
+    - "{{ landing_deploy_dir }}/site"
+  register: landing_directories
+
+- name: Deploy the page and its icons
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ landing_deploy_dir }}/site/{{ item }}"
+    mode: "0644"
+    owner: root
+    group: root
+  loop:
+    - index.html
+    - home-assistant.svg
+    - homebridge.svg
+
+- name: Deploy docker-compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ landing_deploy_dir }}/docker-compose.yml"
+    mode: "0644"
+
+- name: Deploy landing page container
+  community.docker.docker_compose_v2:
+    project_src: "{{ landing_deploy_dir }}"
+    state: present
+    pull: always
+    recreate: auto
+  when: not (ansible_check_mode and landing_directories.changed)
+
+- name: Open the page
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ landing_port }}/"
+    return_content: true
+  register: landing_page
+  until: landing_page.status == 200 and '<title>Home</title>' in landing_page.content
+  retries: 12
+  delay: 5
+  when: not ansible_check_mode
+
+- name: Open each icon
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ landing_port }}/{{ item }}"
+  loop:
+    - home-assistant.svg
+    - homebridge.svg
+  when: not ansible_check_mode

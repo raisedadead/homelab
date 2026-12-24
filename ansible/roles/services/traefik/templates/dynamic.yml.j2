@@ -8,7 +8,7 @@ http:
   routers:
 {% for route in traefik_routes %}
     {{ route.name }}:
-      rule: "Host(`{{ route.name }}.{{ traefik_domain }}`)"
+      rule: "Host(`{{ route.host | default(route.name ~ '.' ~ traefik_domain) }}`)"
       entryPoints:
         - websecure
       service: {{ route.name }}

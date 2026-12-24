@@ -18,6 +18,9 @@
     - role: services/tailscale
       tags: [services, tailscale]
 
+    - role: services/landing
+      tags: [services, landing]
+
     - role: services/traefik
       tags: [services, traefik]
 
@@ -28,5 +31,6 @@
           - "Services deployed on {{ inventory_hostname }}"
           - "Docker: installed"
           - "Tailscale: connected"
+          - "Landing page: deployed"
           - "Traefik: deployed"
       tags: always

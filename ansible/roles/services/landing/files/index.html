@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#c7dfdd">
+<title>Home</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ffd28b'/%3E%3Ccircle cx='21' cy='11' r='5' fill='%23fffce6'/%3E%3Cpath d='M0 26 12 11l7 9 4-4 9 9v7H0z' fill='%23345653'/%3E%3C/svg%3E">
+<style>
+@property --glow { syntax: "<number>"; inherits: true; initial-value: 0; }
+
+:root {
+  color-scheme: light;
+  --bg: #f6edda;
+  --ink: #162f30;
+  --sky: #c7dfdd;
+  --air: #f8edd1;
+  --sunset: #ffd28b;
+  --mist: #ffe7b8;
+  --light: #fffce6;
+  --far: #edc590;
+  --shore: #527060;
+  --forest: #2a4b49;
+  --on-far: #162f30;
+  --on-near: #fff9ed;
+  --lit-top: #ffe3a6;
+  --lit: #ffc877;
+  --on-lit: #162f30;
+  --facet: rgb(255 246 214 / 25%);
+  --haze-tone: #f7d9a8;
+  --pin: #fff9ed;
+  --pin-edge: #fffdf6;
+  --water: #e1be86;
+  --deep: #90aba5;
+  --pine: #345653;
+  --stars: 0;
+}
+:root[data-theme="night"] {
+  color-scheme: dark;
+  --bg: #111c22;
+  --ink: #fff3e0;
+  --sky: #162535;
+  --air: #304054;
+  --sunset: #ffa771;
+  --mist: #a5655d;
+  --light: #ffedc4;
+  --far: #8f5550;
+  --shore: #4b3d4e;
+  --forest: #1d2230;
+  --on-far: #fff3e0;
+  --on-near: #fff3e0;
+  --lit-top: #ffdca8;
+  --lit: #ffb476;
+  --on-lit: #2f2218;
+  --facet: rgb(255 190 140 / 20%);
+  --haze-tone: #995d55;
+  --pin: #f6e6cd;
+  --pin-edge: #fff3e0;
+  --water: #d38a71;
+  --deep: #303647;
+  --pine: #161b28;
+  --stars: 1;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body {
+  --gutter: max(5.6vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  --sky-min: 188px;
+  --lake: clamp(84px, 13dvh, 128px);
+  --title: clamp(7rem, 14vw, 15rem);
+  --disc: clamp(120px, 10vw, 190px);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  margin: 0;
+  overflow-x: clip;
+  color: var(--ink);
+  background: linear-gradient(var(--sky) 3%, var(--air) min(70%, 70dvh));
+  font: 600 1rem/1.15 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+header {
+  position: relative;
+  flex: 1 0 var(--sky-min);
+  padding: calc(env(safe-area-inset-top) + clamp(18px, 4.4dvh, 48px)) var(--gutter) 0;
+}
+.dawn {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: calc(100% + 34dvh);
+  background: radial-gradient(ellipse 52% 74% at 75% 74%, var(--sunset) 10%, var(--mist) 46%, transparent 100%);
+  pointer-events: none;
+}
+.air { position: absolute; z-index: -1; right: 0; bottom: 0; width: min(100%, 900px); height: auto; pointer-events: none; }
+.night { opacity: var(--stars); }
+.cloud { fill: var(--light); opacity: .3; }
+
+h1 {
+  margin: 0;
+  font: 300 var(--title)/normal"Avenir Next", Avenir, "Segoe UI Light", "Segoe UI", Roboto, system-ui, sans-serif;
+  letter-spacing: -.05em;
+  text-indent: -.05em;
+}
+
+.disc {
+  position: absolute;
+  left: 75%;
+  bottom: var(--disc-rise, 4%);
+  width: var(--disc);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  translate: -50% 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.disc svg { display: block; width: 100%; height: 100%; fill: var(--light); overflow: visible; }
+.disc .moon, [data-theme="night"] .disc .sun { display: none; }
+[data-theme="night"] .disc .moon { display: block; }
+.disc:focus-visible { outline: 3px solid var(--ink); outline-offset: 4px; }
+
+ul {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  clip-path: inset(-40px 0 0);
+  list-style: none;
+  --name: clamp(1.7rem, 2.5vw, 2.5rem);
+  --tall: max(92px, min(100dvh - var(--sky-min) - var(--lake), 45dvh));
+}
+li {
+  --lit-by: calc(var(--glow) * 100%);
+  --sit: clamp(6px, calc(var(--tall) * .19 - 11px), 60px);
+  flex: 1;
+  min-width: 0;
+  height: var(--tall);
+  transition: --glow .18s ease-out;
+}
+li:nth-child(1) {
+  --layer: 0;
+  --tone: var(--far);
+  --on-tone: var(--on-far);
+  --haze: 46%;
+  --peak: polygon(0 47.2%, 14% 38.3%, 22% 33.4%, 29% 22.8%, 35% 18.7%, 41% 9%, 46% 3.3%, 49% 5.7%, 53% 13.8%, 59% 17.9%, 65% 26%, 74% 30.1%, 84% 38.3%, 100% 47.2%, 100% 100%, 0 100%);
+  --face: polygon(46% 3.3%, 49% 5.7%, 53% 13.8%, 59% 17.9%, 65% 26%, 74% 30.1%, 84% 38.3%, 100% 47.2%, 72% 43.1%, 62% 33.4%, 55% 30.1%, 52% 22%, 47% 17.1%, 48% 9.8%);
+}
+li:nth-child(2) {
+  --layer: 1;
+  --drop: 4%;
+  --tone: color-mix(in oklab, var(--shore), var(--forest) var(--shade, 19.25%));
+  --on-tone: var(--on-near);
+  --haze: 9%;
+  --peak: polygon(0 47.2%, 18% 39.1%, 28% 30.1%, 36% 26.9%, 43% 17.9%, 49% 14.7%, 55% 5.7%, 58% 1.6%, 63% 10.6%, 67% 13.8%, 73% 24.4%, 82% 30.9%, 90% 40.7%, 100% 47.2%, 100% 100%, 0 100%);
+  --face: polygon(58% 1.6%, 63% 10.6%, 67% 13.8%, 73% 24.4%, 82% 30.9%, 90% 40.7%, 100% 47.2%, 80% 44%, 71% 35%, 66% 30.9%, 63% 22%, 58% 17.1%, 60% 9.8%);
+}
+a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(3px, calc(var(--tall) * .05), 18px);
+  height: 100%;
+  padding: 0 4px var(--sit);
+  color: color-mix(in oklab, var(--on-tone), var(--on-lit) var(--lit-by));
+  font-size: var(--name);
+  letter-spacing: -.02em;
+  text-align: center;
+  text-decoration: none;
+  outline: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+a::before, a::after {
+  content: "";
+  position: absolute;
+  z-index: calc(var(--layer) + var(--up, 0));
+  top: var(--drop, 0%);
+  left: -50%;
+  width: 200%;
+  height: 215%;
+  pointer-events: none;
+}
+a::before {
+  clip-path: var(--peak);
+  background:
+    radial-gradient(ellipse 29% 38% at 50% 30%,
+      color-mix(in srgb, var(--lit-top) var(--lit-by), transparent),
+      color-mix(in srgb, var(--lit) var(--lit-by), transparent) 80%, transparent),
+    linear-gradient(var(--tone), color-mix(in oklab, var(--tone), var(--haze-tone) var(--haze)) 47%);
+}
+a::after { clip-path: var(--face); background: linear-gradient(var(--facet) 7%, transparent 29%); }
+img {
+  --size: min(6.5rem, calc(var(--tall) * .37));
+  position: relative;
+  z-index: calc(var(--layer) + 198);
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  padding: calc(var(--size) * .17);
+  object-fit: contain;
+  border: 1px solid var(--pin-edge);
+  border-radius: 50%;
+  background: var(--pin);
+  box-shadow: 0 3px 10px #21180e33, 0 1px 2px #21180e40;
+}
+a span { position: relative; z-index: calc(var(--layer) + 199); max-width: 100%; }
+a:focus-visible span { text-decoration: underline 3px; text-underline-offset: .22em; }
+li:has(a:focus-visible), li:active { --glow: 1; --up: 100; }
+@media (hover: hover) { li:hover { --glow: 1; --up: 100; } }
+
+.lake {
+  position: relative;
+  flex: none;
+  height: calc(var(--lake) + env(safe-area-inset-bottom));
+  overflow: clip;
+  background:
+    radial-gradient(ellipse 24% 110% at 75% 0, var(--light), transparent),
+    linear-gradient(var(--water), var(--deep) 85%);
+}
+.lake svg { position: absolute; }
+.shine { inset: 0; width: 100%; height: 100%; fill: var(--light); opacity: .75; }
+.bank { inset: 0; width: 100%; height: 100%; fill: var(--bg); }
+.pines { left: 3.5vw; bottom: 26%; height: 66%; fill: var(--pine); }
+
+@media (max-width: 700px) {
+  body {
+    --title: clamp(4.6rem, 25vw, 7rem);
+    --disc: clamp(76px, 23vw, 120px);
+    --disc-rise: 7%;
+    --sky-min: 236px;
+    --lake: 92px;
+  }
+  .dawn { background: radial-gradient(ellipse 95% 62% at 75% 74%, var(--sunset) 10%, var(--mist) 46%, transparent 100%); }
+  ul {
+    display: block;
+    --name: 1.75rem;
+    --tall: max(78px, min(100dvh - var(--sky-min) - var(--lake), 50dvh) / 2);
+  }
+  li:nth-child(2) { --layer: 200; --shade: 48.4%; }
+}
+
+li a { animation: rise .62s cubic-bezier(.2, .75, .25, 1) backwards; }
+.disc svg { animation: rise .9s cubic-bezier(.2, .75, .25, 1) backwards; --from: 85%; }
+@keyframes rise { from { transform: translateY(var(--from, 46%)); } }
+@media (max-width: 700px) { li:nth-child(2) a { animation-delay: 130ms; } }
+@media (prefers-reduced-motion: reduce) {
+  li a, .disc svg { animation: none; }
+  li { transition: none; }
+}
+@media (forced-colors: active) {
+  a::before, a::after, .dawn { display: none; }
+  a { border: 1px solid LinkText; }
+  li:has(a:focus-visible) { outline: 3px solid Highlight; outline-offset: -4px; }
+}
+</style>
+<script>
+(() => {
+  const root = document.documentElement;
+  let saved = null;
+  try { saved = localStorage.getItem("theme"); } catch {}
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const paint = night => {
+    root.dataset.theme = night ? "night" : "day";
+    document.querySelector("meta[name=theme-color]").content = night ? "#162535" : "#c7dfdd";
+  };
+  paint(saved ? saved === "night" : system.matches);
+  system.addEventListener("change", event => { if (!saved) paint(event.matches); });
+  window.turn = () => {
+    const night = root.dataset.theme !== "night";
+    saved = night === system.matches ? null : night ? "night" : "day";
+    try { saved ? localStorage.setItem("theme", saved) : localStorage.removeItem("theme"); } catch {}
+    paint(night);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelector(".disc svg").animate(
+      [{ transform: "translateY(85%)" }, { transform: "none" }],
+      { duration: 700, easing: "cubic-bezier(.2, .75, .25, 1)" });
+  };
+})();
+</script>
+</head>
+<body>
+<header>
+  <div class="dawn"></div>
+  <svg class="air" viewBox="0 0 900 300" aria-hidden="true">
+    <path class="cloud" d="M610 84l92-14 104 6 60 7-120 1zM640 98l100-6 70 2-62 5zM150 214l116-9 160 9-120 3zM330 184l80-6 118 6z"/>
+    <g class="night" fill="var(--light)"><circle cx="120" cy="96" r="1.6"/><circle cx="246" cy="40" r="1.3"/><circle cx="398" cy="112" r="1.2"/><circle cx="470" cy="30" r="1.8"/><circle cx="566" cy="58" r="1.2"/><circle cx="742" cy="34" r="1.7"/><circle cx="846" cy="126" r="1.4"/><path d="M322 66l1.6 6 6 1.6-6 1.6-1.6 6-1.6-6-6-1.6 6-1.6zM812 34l1.3 5 5 1.3-5 1.3-1.3 5-1.3-5-5-1.3 5-1.3z"/></g>
+  </svg>
+  <h1>Home</h1>
+  <button class="disc" type="button" onclick="turn()" aria-label="Day or night">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="sun" cx="50" cy="50" r="50"/><path class="moon" d="M78 9A50 50 0 1 0 96 70 38 38 0 1 1 78 9z"/></svg>
+  </button>
+</header>
+<nav aria-label="Services">
+<ul>
+<li><a href="https://homeassistant.home.mrugesh.net/"><img src="home-assistant.svg" alt=""><span>Home Assistant</span></a></li>
+<li><a href="https://homebridge.home.mrugesh.net/"><img src="homebridge.svg" alt=""><span>Homebridge</span></a></li>
+</ul>
+</nav>
+<div class="lake" aria-hidden="true">
+  <svg class="shine" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M1010 9l80-2 70 2-70 2zM1050 22l60-2 90 2-84 2zM960 35l70-1 60 1-66 2zM1080 46l70-2 50 2-60 2zM1020 60l54-2 70 2-70 2zM820 24l60-1 50 1-50 1.5zM560 44l110-1 120 1-120 1.5zM1230 30l50-1 60 1-60 1.5z"/></svg>
+  <svg class="pines" viewBox="0 0 190 70"><path d="M0 70V62l40-7 60 2 50 7 40 6zM30 58l3-12h-5l6-10h-4l7-20 7 20h-4l6 10h-5l3 12zM52 60l4-16h-6l8-13h-5l9-27 9 27h-5l8 13h-6l4 16zM80 60l2-8h-3l5-8h-3l5-14 5 14h-3l5 8h-3l2 8zM104 62l2-6h-2l4-7h-2l4-10 4 10h-2l4 7h-2l2 6z"/></svg>
+  <svg class="bank" viewBox="0 0 1440 120" preserveAspectRatio="none"><path d="M0 62C170 88 330 82 520 98s330 16 520 8 270-42 400-46v61H0z"/></svg>
+</div>
+</body>
+</html>

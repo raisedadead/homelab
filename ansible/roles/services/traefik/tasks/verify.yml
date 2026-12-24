@@ -35,7 +35,7 @@
 
 - name: Open each running service by name
   ansible.builtin.uri:
-    url: "https://{{ item.item.name }}.{{ traefik_domain }}/"
+    url: "https://{{ item.item.host | default(item.item.name ~ '.' ~ traefik_domain) }}/"
     validate_certs: "{{ traefik_acme_ca == 'production' }}"
   loop: "{{ traefik_backends.results }}"
   loop_control:

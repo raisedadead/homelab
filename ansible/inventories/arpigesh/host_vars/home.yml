@@ -17,6 +17,9 @@ traefik_routes:
   - name: homebridge
     url: https://127.0.0.1:8581
     skip_tls_verify: true
+  - name: landing
+    host: home.mrugesh.net
+    url: http://127.0.0.1:8080
 
 homebridge_deploy_dir: /home/mrugesh/homebridge
 homebridge_config_dir: /home/mrugesh/homebridge/homebridge
