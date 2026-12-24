@@ -12,7 +12,7 @@ tailscale_exit_node: true
 
 traefik_cloudflare_dns_token: "{{ lookup('ansible.builtin.pipe', 'op read --account my.1password.com op://1P-CLI-AND-API/Homelab-ACME-DNS-Token/password') }}"
 traefik_routes:
-  - name: ha
+  - name: homeassistant
     url: http://127.0.0.1:8123
   - name: homebridge
     url: https://127.0.0.1:8581

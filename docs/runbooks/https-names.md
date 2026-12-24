@@ -1,6 +1,6 @@
 # HTTPS names
 
-You get Home Assistant at `https://ha.home.mrugesh.net` and Homebridge at `https://homebridge.home.mrugesh.net`, on the home network.
+You get Home Assistant at `https://homeassistant.home.mrugesh.net` and Homebridge at `https://homebridge.home.mrugesh.net`, on the home network.
 
 **[Set up](#set-up)** · **[Add a service](#add-a-service)** · **[Check](#check)** · **[Repair](#repair)** · **[Replace the key](#replace-the-key)** · **[Replace the certificate](#replace-the-certificate)** · **[Undo](#undo)**
 
@@ -46,7 +46,7 @@ Use these steps for the first deploy. Run the commands from `ansible/`.
    **You see:** `failed=0`. The play checks the certificate, each service that runs, an unknown name and the redirect.\
    **If not:** go to [Repair](#repair).
 
-4. In Home Assistant, under **Settings > System > Network > Home Assistant URL**, set **Local network** to `https://ha.home.mrugesh.net`.
+4. In Home Assistant, under **Settings > System > Network > Home Assistant URL**, set **Local network** to `https://homeassistant.home.mrugesh.net`.
 
 ## Add a service
 
@@ -89,7 +89,7 @@ For an app that serves HTTPS with its own certificate, use an `https://` URL and
 1. Open Home Assistant by name.
 
    ```bash
-   curl -sS -o /dev/null -w '%{http_code}\n' https://ha.home.mrugesh.net/
+   curl -sS -o /dev/null -w '%{http_code}\n' https://homeassistant.home.mrugesh.net/
    ```
 
    **You see:** `200`.
@@ -105,7 +105,7 @@ For an app that serves HTTPS with its own certificate, use an `https://` URL and
 3. Check the redirect from HTTP.
 
    ```bash
-   curl -sS -o /dev/null -w '%{http_code}\n' http://ha.home.mrugesh.net/
+   curl -sS -o /dev/null -w '%{http_code}\n' http://homeassistant.home.mrugesh.net/
    ```
 
    **You see:** `301`.
@@ -121,7 +121,7 @@ For an app that serves HTTPS with its own certificate, use an `https://` URL and
 5. Read the certificate.
 
    ```bash
-   openssl s_client -connect ha.home.mrugesh.net:443 -servername ha.home.mrugesh.net </dev/null 2>/dev/null | openssl x509 -noout -issuer -enddate -ext subjectAltName
+   openssl s_client -connect homeassistant.home.mrugesh.net:443 -servername homeassistant.home.mrugesh.net </dev/null 2>/dev/null | openssl x509 -noout -issuer -enddate -ext subjectAltName
    ```
 
    **You see:** an issuer with `Let's Encrypt` and without `STAGING`, a future end date and both names.
