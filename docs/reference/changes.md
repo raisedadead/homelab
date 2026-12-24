@@ -23,7 +23,7 @@ This page gives the one way to change each part, for people and for agents.
 6. Give another person a command only after its dry run passed.
 7. Load the secrets of a folder before you run its commands. After `direnv allow` or `cd`, wait for the next prompt: do not paste the next command with it.
 
-`scripts/` holds two older tools for Home Assistant data. They are not a pattern for new work.
+`scripts/home-snapshot` makes [encrypted snapshots](home-assistant.md#encrypted-snapshots) of Home Assistant and Homebridge data. Do not add tools to `scripts/`.
 
 > [!WARNING]
 > A play that includes the apps can replace the running Homebridge. Read [Playbooks](../runbooks/ansible-playbooks.md#playbooks) first.

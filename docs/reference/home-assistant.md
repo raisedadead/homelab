@@ -43,30 +43,6 @@ Run one change, read its output, then run the next. Do not pipe a change into `g
 
 Do not give `hass-cli` a device name for `device assign`. It matches the integration name, not the name you set. Use the device ID from `device list`.
 
-## Native dashboard
-
-Use the repository root on the LAN, with `uv`, `jq`, `age` and the 1Password CLI. Verify the script's configured LAN SSH target and host key. Set `OP_ACCOUNT` and `HA_TOKEN_REF` from private operator configuration. The token goes through `op run` to the Home Assistant WebSocket API over SSH.
-
-Take a [verified snapshot](#encrypted-snapshots) before and after changes. To create the **Home** dashboard once, without changing the default **Overview**:
-
-```sh
-HASS_TOKEN="${HA_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- scripts/home-dashboard seed
-```
-
-Seeding again preserves the saved dashboard. Initially, light tiles toggle lights; speakers and weather are informational. Edit and save cards in HA; new devices do not automatically add cards. HA owns the saved layout. Ansible manages deployment and `configuration.yaml`, not UI edits. Do not edit `.storage` directly.
-
-Use the same command with these arguments in place of `seed`:
-
-| Arguments | Purpose |
-|---|---|
-| `preview` | Check whether seeding would create or keep the dashboard. |
-| `status` | Show the revision and counts without private labels or IDs. |
-| `show \| jq '[.views[].sections[].cards[].type]'` | Pipe private JSON to a trusted local filter; print only the needed result. |
-| `diff <revision> --view now '.max_columns = 2'` | Preview a change on the named view. Review the fields and candidate revision. |
-| `edit <revision> --view now '.max_columns = 2' --approve <candidate>` | Apply exactly the reviewed change after approval and a verified snapshot. |
-
-Use one editor at a time. The CLI checks the revision before saving and reads back the result, but HA cannot atomically reject concurrent changes. If a seed stops after creating the sidebar entry, inspect it in HA before retrying. Never delete a populated dashboard to rerun the seed. Keep private values out of jq arguments and command output.
-
 ## Encrypted snapshots
 
 From the Mac, check the script's configured 1Password account, source LAN SSH target and mount paths. Verify the system SSH host key for that exact address and require passwordless sudo. Run `scripts/home-snapshot init` only if no identity exists. It creates the age identity in 1Password; keep the original identity for recovery.

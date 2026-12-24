@@ -9,5 +9,5 @@
 
 ## Reference
 
-- [Home Assistant](reference/home-assistant.md) · [Native dashboard](reference/home-assistant.md#native-dashboard) · [Encrypted snapshots](reference/home-assistant.md#encrypted-snapshots)
+- [Home Assistant](reference/home-assistant.md) · [Encrypted snapshots](reference/home-assistant.md#encrypted-snapshots)
 - [Secrets](reference/secrets.md) · [Cloudflare](reference/cloudflare.md) · [Tailscale](reference/tailscale.md)

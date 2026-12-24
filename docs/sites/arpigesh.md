@@ -6,7 +6,7 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. Wi-F
 
 | Service | Observed |
 | --- | --- |
-| Home Assistant | 2026.12.2. `https://homeassistant.home.mrugesh.net` and HTTP port `8123` return `200`. Use the [native dashboard](../reference/home-assistant.md#native-dashboard). |
+| Home Assistant | 2026.12.2. `https://homeassistant.home.mrugesh.net` and HTTP port `8123` return `200`. |
 | Homebridge | 2.5.1. Docker reports healthy. `https://homebridge.home.mrugesh.net` returns `200`. HTTPS port `8581` presents a self-signed certificate. |
 | Scrypted | Optional; the expected container was absent. See the [camera runbook](../runbooks/scrypted-camera.md). |
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |

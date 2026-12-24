@@ -12,7 +12,7 @@ Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` canno
 
 ## Secrets
 
-- Use 1Password references for [hass-cli](home-assistant.md#change-a-name-with-hass-cli) and the [native dashboard](home-assistant.md#native-dashboard).
+- Use 1Password references for [hass-cli](home-assistant.md#change-a-name-with-hass-cli).
 - Keep the original age identity in 1Password for [encrypted snapshot recovery](home-assistant.md#encrypted-snapshots).
 
 ### OpenTofu
