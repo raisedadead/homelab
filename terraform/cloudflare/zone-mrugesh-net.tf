@@ -42,3 +42,12 @@ resource "cloudflare_dns_record" "home-A-record" {
   proxied = false
   ttl     = 1
 }
+
+resource "cloudflare_dns_record" "home-services-A-record" {
+  zone_id = var.cloudflare_zone_id_mrugesh_net
+  name    = "*.home.mrugesh.net"
+  type    = "A"
+  content = cloudflare_dns_record.home-A-record.content
+  proxied = false
+  ttl     = 1
+}
