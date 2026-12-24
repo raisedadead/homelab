@@ -1,6 +1,6 @@
 # Homelab documentation
 
-- [Site guide](sites/arpigesh.md) · [Architecture](architecture.md)
+- [Site guide](sites/arpigesh.md) · [Architecture](architecture.md) · [Writing rules](GUIDELINES.md)
 
 ## Runbooks
 
