@@ -9,6 +9,11 @@
     append: true
     state: present
 
+- name: Keep the user's services, such as Raspberry Pi Connect, running after logout
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ user_name }}"
+    creates: "/var/lib/systemd/linger/{{ user_name }}"
+
 - name: Configure passwordless sudo
   ansible.builtin.copy:
     content: "{{ user_name }} ALL=(ALL) NOPASSWD: ALL\n"
