@@ -1,0 +1,32 @@
+# How to change the homelab
+
+This page gives the one way to change each part, for people and for agents.
+
+## The tool for each part
+
+| Part | Tool | Command |
+| --- | --- | --- |
+| Cloudflare and Tailscale settings | OpenTofu, one stack for each provider | `tofu plan`, then `tofu apply` in the stack folder |
+| The Pi and its services | Ansible, one role for each service | `ansible-playbook` in `ansible/` |
+| An app or a service in a container | Docker Compose, from the template in its role | The play that has the role |
+| A job that you do more than once | An Ansible playbook in `playbooks/maintenance/` | `ansible-playbook` in `ansible/` |
+| Homebridge and Home Assistant settings | Their own web pages | See the [site guide](../sites/arpigesh.md) |
+
+## Rules
+
+1. Merge the change to `main` first. Then apply it from `main`, with one checkout for the whole command.
+2. Use the standard commands. Do not write a shell script or a `justfile` around them.
+3. Put the check of a deploy in the role, so that a bad deploy fails by itself.
+4. Do a dry run first: `tofu plan`, or `ansible-playbook --check --diff`. The Ansible dry run needs a host that already has Docker and Tailscale; for a new host, use the [rehearsal](../runbooks/bootstrap.md#rehearse-before-erasing).
+5. Read the dry run. Stop if it shows a change that you did not expect.
+6. Give another person a command only after its dry run passed.
+7. Load the secrets of a folder before you run its commands. After `direnv allow` or `cd`, wait for the next prompt: do not paste the next command with it.
+
+`scripts/` holds two older tools for Home Assistant data. They are not a pattern for new work.
+
+> [!WARNING]
+> A play that includes the apps can replace the running Homebridge. Read [Playbooks](../runbooks/ansible-playbooks.md#playbooks) first.
+
+## Undo
+
+Revert the commit on `main`, then apply again in the same way. To go back to data from before a change, use an [encrypted snapshot](home-assistant.md#encrypted-snapshots).
