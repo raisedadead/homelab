@@ -19,16 +19,23 @@ direnv allow
 | `bootstrap.yml` | Set up user, SSH, locale and hostname on a reachable host | `user`, `ssh`, `locale`, `hostname` |
 | `services.yml` | Install Docker and Tailscale | `docker`, `tailscale` |
 | `apps.yml` | Deploy apps selected by `<app>_stack` membership or `deploy_apps` | `apps`, `homeassistant`, `homebridge`, `scrypted` |
-| `site.yml` | Run base and service roles; deploy Home Assistant on `homeassistant_stack` hosts only | `bootstrap`, `services`, `apps` and role tags |
+| `site.yml` | Import `bootstrap.yml`, `services.yml` and `apps.yml`, in that order | `bootstrap`, `services`, `apps` and role tags |
 | `maintenance/check.yml` | Show system status | — |
 | `maintenance/update.yml` | Upgrade packages and report whether a reboot is needed; do not reboot | — |
 | `maintenance/reboot.yml` | Reboot selected hosts regardless of need; `-e shutdown=true` powers them off | — |
 
-`site.yml` does not run `apps.yml`, honor `deploy_apps` or deploy Homebridge or Scrypted. App tags do not bypass eligibility.
+`site.yml` selects apps as `apps.yml` does. App tags do not bypass eligibility.
+
+> [!WARNING]
+> `site.yml`, `apps.yml`, `make site` and `make apps` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped. For a change to the host only, leave the apps alone:
+>
+> ```bash
+> ansible-playbook playbooks/site.yml -l "${TARGET:?}" --tags bootstrap,services
+> ```
 
 ## Usage
 
-Run from `ansible/`. Set `INVENTORY` to the intended inventory path and `TARGET` to one inventory host. Preview the selection before maintenance:
+Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#strict-ansible-ssh). Set `INVENTORY` to the intended inventory path and `TARGET` to one inventory host. Preview the selection before maintenance:
 
 ```bash
 ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}" --list-hosts

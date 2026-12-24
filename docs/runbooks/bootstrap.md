@@ -4,13 +4,7 @@ Use Raspberry Pi Imager, 1Password and the [Ansible setup](ansible-playbooks.md#
 
 ### Strict Ansible SSH
 
-The repository defaults to disabled host key checking. Define this helper wherever you run the plays below. It rejects unknown or changed keys and disables SSH connection sharing:
-
-```bash
-strict_play() {
-  ansible-playbook -e '{"ansible_connection":"ssh","ansible_host_key_checking":true,"ansible_ssh_host_key_checking":true,"ansible_ssh_args":"-o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none"}' "$@"
-}
-```
+`ansible/ansible.cfg` makes Ansible reject unknown or changed host keys and share no SSH connection. Run the plays below from `ansible/`: Ansible reads that file from the current directory.
 
 ## Quick start
 
@@ -26,18 +20,24 @@ Set `LAN_ADDRESS` to the Pi's direct LAN address. At the Pi's console, read the 
 ssh -S none -o StrictHostKeyChecking=ask "${LAB_USER:?}@${LAN_ADDRESS:?}" hostname
 ```
 
-Stop on an unexpected key. A router lease or DNS answer does not prove identity. Use this verified direct LAN SSH endpoint throughout, even after tailnet enrollment.
+Stop on an unexpected key. A router lease or DNS answer does not prove identity. For a new or rebuilt host, use this verified direct LAN SSH endpoint until the apps are deployed and checked, even after tailnet enrollment.
+
+Later plays connect to the inventory's `ansible_host`, which is `home.<domain>` for `home`. Set `HOST_NAME` to it and enroll that name too, with the same fingerprint check:
+
+```bash
+ssh -S none -o StrictHostKeyChecking=ask "${LAB_USER:?}@${HOST_NAME:?}" hostname
+```
 
 ### 3. Run the plays
 
 Add the host to the private inventory and review its host variables and app groups. From `ansible/`, run:
 
 ```bash
-strict_play playbooks/bootstrap.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --ask-become-pass
-strict_play playbooks/services.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
+ansible-playbook playbooks/bootstrap.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --ask-become-pass
+ansible-playbook playbooks/services.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
-Bootstrap fixes locale warnings and configures passwordless sudo. Services joins the tailnet; approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key). Check for pending exit-node approval if required. For a new host, [deploy the apps](#deploy-the-apps). For a rebuild, **do not run `site.yml` or `apps.yml` before restoring data**: either can start Home Assistant.
+Bootstrap fixes locale warnings and configures passwordless sudo. Services joins the tailnet; approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key). Check for pending exit-node approval if required. For a new host, [deploy the apps](#deploy-the-apps). For a rebuild, **do not run `site.yml` or `apps.yml` before restoring data**: either can start Home Assistant and Homebridge.
 
 ## Rebuild an existing host
 
@@ -67,13 +67,13 @@ Bootstrap fixes locale warnings and configures passwordless sudo. Services joins
 
 ### Rehearse before erasing
 
-Use an isolated Debian trixie ARM64 OrbStack guest with a separate inventory, the same enabled apps, and fictional settings. No live data, HomeKit identities, tailnet join or production direnv settings. Use cloud-init to set the SSH user, public key and passwordless sudo. Enroll the guest key using its console fingerprint. In a clean shell, put `ansible/.venv/bin` on `PATH`, define `strict_play` and target only that guest. Run bootstrap with `--skip-tags hostname`, services with `--skip-tags tailscale-configure`, then apps. Require no failed or unreachable hosts and check each app starts. This verifies provisioning, not real app recovery. Remove the disposable guest when done.
+Use an isolated Debian trixie ARM64 OrbStack guest with a separate inventory, the same enabled apps, and fictional settings. No live data, HomeKit identities, tailnet join or production direnv settings. Use cloud-init to set the SSH user, public key and passwordless sudo. Enroll the guest key using its console fingerprint. In a clean shell, put `ansible/.venv/bin` on `PATH`, change to `ansible/` and target only that guest. Run bootstrap with `--skip-tags hostname`, services with `--skip-tags tailscale-configure`, then apps. Require no failed or unreachable hosts and check each app starts. This verifies provisioning, not real app recovery. Remove the disposable guest when done.
 
 ### Reimage and enroll
 
 1. Power off over verified LAN SSH and wait for the Pi to stop. Remove the old machine from the Tailscale Admin Console to free its name.
 2. [Reimage](#1-flash-the-card-with-raspberry-pi-imager) with the same site settings. If SSH was skipped, enable it from the Pi console with `sudo systemctl enable --now ssh`.
-3. Check the replacement address and fingerprint at the console. Remove a stale known-hosts entry with `ssh-keygen -R "${LAN_ADDRESS:?}"` only for the confirmed replacement. Repeat [first contact](#2-first-contact-over-the-lan) and run only the [bootstrap and services plays](#3-run-the-plays).
+3. Check the replacement address and fingerprint at the console. Remove the stale known-hosts entries with `ssh-keygen -R "${LAN_ADDRESS:?}"` and `ssh-keygen -R "${HOST_NAME:?}"` only for the confirmed replacement. Repeat [first contact](#2-first-contact-over-the-lan) and run only the [bootstrap and services plays](#3-run-the-plays).
 
 ### Restore app data before first start
 
@@ -92,7 +92,7 @@ Restore external state and check the extracted data, ownership and modes before 
 Unlock 1Password and run from `ansible/` with direnv allowed. Homebridge keeps a restored `config.json` unless replacement is requested. Home Assistant writes managed `configuration.yaml` and removes legacy `http.yaml`; reconcile needed local settings before deploying.
 
 ```bash
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}"
 ```
 
 Check HA integrations, automations and expected history; existing Homebridge Apple Home pairings; and Scrypted's camera and HomeKit function, as applicable. Stop on missing state; do not initialize or re-pair around a bad restore.

@@ -15,7 +15,7 @@ Home Assistant and Homebridge use Compose host networking and persistent bind mo
 
 ## LAN HTTPS target — not deployed
 
-- **Names and DNS.** Keep the router's advertised DNS. Nothing listens on port `443` behind the old `ha.lan.<domain>` and `display.lan.<domain>` records; keep them until the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) is complete. Keep the DNS-only `home.<domain>` management alias at its private target during transition. If the router supports exact local records, have it answer `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` with the reserved Pi IPv4. No wildcard, custom client resolver, zone forwarding or Pi DNS, even as secondary. If exact records are unsupported, stop; leave the existing setup in place.
+- **Names and DNS.** Keep the router's advertised DNS. Nothing listens on port `443` behind the old `ha.lan.<domain>` and `display.lan.<domain>` records; keep them until the [DNS apply hold](../runbooks/opentofu.md#dns-apply-hold) is complete. Keep the DNS-only `home.<domain>` management alias at its private target: Ansible connects through it. If the router supports exact local records, have it answer `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` with the reserved Pi IPv4. No wildcard, custom client resolver, zone forwarding or Pi DNS, even as secondary. If exact records are unsupported, stop; leave the existing setup in place.
 - **Certificates.** Use public ACME DNS-01 for `homeassistant.lan.<domain>` and `homebridge.lan.<domain>` only. Delegate only their challenge records with scoped credentials. No wildcard certificate, public app addresses or port forwards. Persist Caddy's issuer state and monitor expiry.
 - **Proxy.** Use separate host-networked Caddy with its own config and issuer storage, and a LAN IPv4 listener on `443`. Match the same two exact hostnames on that listener. Proxy HA to HTTP `127.0.0.1:8123`; HA must trust forwarded headers only from `127.0.0.1`. Keep Homebridge on HTTPS `127.0.0.1:8581`. Independently verify its self-signed leaf over the trusted admin connection, then configure Caddy to trust that leaf and verify the loopback IP. If the leaf changes or verification fails, leave the route unavailable until reverified. The [away design](../reference/tailscale.md#serve) uses private Serve to HA loopback and a separate admin Serve port to Caddy's loopback admin listener, which applies the same Homebridge TLS check.
 - **Access gates.** On LAN `443`, restrict the HA virtual host to trusted clients and Homebridge to admins, including when a client changes the requested name on the same IP. Keep the verified direct LAN admin recovery route; deny direct backend ports on both IPv4 and IPv6 to non-admin clients. Check ordinary SSH and Tailscale SSH separately: prove intended admin access and non-admin denials wherever each is reachable. Prove untrusted clients cannot reach either app or SSH and trusted non-admins cannot reach Homebridge by HTTPS or directly.
@@ -23,14 +23,16 @@ Home Assistant and Homebridge use Compose host networking and persistent bind mo
 
 ## Service changes
 
-From `ansible/`, define [`strict_play`](../runbooks/bootstrap.md#strict-ansible-ssh) and verify the [direct LAN SSH destination](../runbooks/bootstrap.md#2-first-contact-over-the-lan). Set `INVENTORY` to the private inventory path, `LAB_HOST` to its single target, `LAB_USER` to the SSH user and `LAN_ADDRESS` to the verified Pi address, not a tailnet alias.
+Run from `ansible/`, where [strict SSH](../runbooks/bootstrap.md#strict-ansible-ssh) applies. Verify the [direct LAN SSH destination](../runbooks/bootstrap.md#2-first-contact-over-the-lan). Set `INVENTORY` to the private inventory path, `LAB_HOST` to its single target, `LAB_USER` to the SSH user and `LAN_ADDRESS` to the verified Pi address for the direct `ssh` commands, not a tailnet alias. On a new or rebuilt host, also add `-e "ansible_host=${LAN_ADDRESS:?}"` to the plays.
 
 ### Homebridge
+
+A new `homebridge_version` in the repository takes effect at the next `site.yml` or `apps.yml` run, which replaces the container. Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) first.
 
 Save changes in the Homebridge UI. A normal deploy preserves `config.json`, including a restored copy. Only a missing file is seeded from `roles/apps/homebridge/templates/config.json.j2`, host variables and [Homebridge secrets](../reference/secrets.md#homebridge-secrets).
 
 ```sh
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homebridge
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge
 ```
 
 Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) after UI changes and before replacing the config. Keep the age key in the private password manager. A template is not a backup of plugins, pairings or UI settings. Keep config and candidate files out of logs and Git.
@@ -38,7 +40,7 @@ Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots)
 To compare without restarting Homebridge, render a root-only candidate and compare bytes without printing values. `cmp` exits 0 for identical files, 1 for differences and otherwise indicates an error.
 
 ```sh
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homebridge -e homebridge_render_only=true
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge -e homebridge_render_only=true
 ssh -S none -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
   'sudo cmp -s ~/homebridge/homebridge/config.json ~/homebridge/homebridge/config.json.candidate'
 ```
@@ -53,7 +55,7 @@ ssh -S none -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
 If the files differ, prefer selective UI edits. To **replace the entire file**, first reconcile UI changes and verify the bridge IDs and PIN privately. This renders again from current inputs, not from the candidate, and can restart Homebridge. Never set the replacement flag in inventory.
 
 ```sh
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homebridge -e homebridge_replace_config=true
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge -e homebridge_replace_config=true
 ```
 
 ### Home Assistant
@@ -65,13 +67,13 @@ The live [HTTP server settings](https://www.home-assistant.io/integrations/http/
 On a provisioned host, review the dry-run diff privately:
 
 ```sh
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homeassistant --check --diff
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homeassistant --check --diff
 ```
 
 Apply only after reconciling the HTTP settings and approving the diff:
 
 ```sh
-strict_play playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" -e "ansible_host=${LAN_ADDRESS:?}" --tags homeassistant
+ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homeassistant
 ```
 
 Verify direct LAN HTTP. Roll back to the saved working config and UI settings if it fails.

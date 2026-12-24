@@ -1,7 +1,7 @@
 ---
 
 # Network
-ansible_host: home # Tailscale MagicDNS
+ansible_host: home.mrugesh.net
 
 # Tailscale
 tailscale_hostname: home

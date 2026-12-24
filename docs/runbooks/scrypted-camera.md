@@ -15,10 +15,10 @@ Use private site settings for the camera reservation, Scrypted admin URL and dep
 
 The target needs `scrypted_stack` membership or `scrypted` in `deploy_apps`; a host limit and tag do not enable the role. For a rebuild, [verify and restore the full stopped bind mount](bootstrap.md#restore-app-data-before-first-start) for `/server/volume` before first start. Skip this play if bootstrap already deployed it.
 
-From `ansible/`, set `INVENTORY` and `TARGET` for the single host. Verify `LAN_ADDRESS` in [First contact](bootstrap.md#2-first-contact-over-the-lan) and define the [strict SSH helper](bootstrap.md#strict-ansible-ssh):
+From `ansible/`, set `INVENTORY` and `TARGET` for the single host. [Strict SSH](bootstrap.md#strict-ansible-ssh) applies. On a new or rebuilt host, also add `-e "ansible_host=${LAN_ADDRESS:?}"` with the address from [First contact](bootstrap.md#2-first-contact-over-the-lan).
 
 ```sh
-strict_play -i "${INVENTORY:?}" playbooks/apps.yml -l "${TARGET:?}" -e "ansible_host=${LAN_ADDRESS:?}" -t scrypted
+ansible-playbook -i "${INVENTORY:?}" playbooks/apps.yml -l "${TARGET:?}" -t scrypted
 ```
 
 Verify the private HTTPS admin certificate before signing in. On a rebuild, check the existing login, camera, plugins and HomeKit pairing. If any are missing, stop and inspect the restored mount; do not set up or pair again.

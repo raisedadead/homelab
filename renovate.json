@@ -4,14 +4,14 @@
   ],
   "packageRules": [
     {
-      "groupName": "boto packages",
-      "matchPackageNames": [
-        "/^boto/"
-      ]
-    },
-    {
       "matchFileNames": [
         "terraform/**"
+      ],
+      "automerge": false
+    },
+    {
+      "matchPackageNames": [
+        "homebridge/homebridge"
       ],
       "automerge": false
     }
