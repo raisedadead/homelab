@@ -9,15 +9,6 @@
     append: true
     state: present
 
-- name: Add user to docker group if it exists
-  ansible.builtin.user:
-    name: "{{ user_name }}"
-    groups: docker
-    append: true
-  failed_when: false
-  changed_when: false
-  when: "'docker' in ansible_facts.packages | default({})"
-
 - name: Configure passwordless sudo
   ansible.builtin.copy:
     content: "{{ user_name }} ALL=(ALL) NOPASSWD: ALL\n"

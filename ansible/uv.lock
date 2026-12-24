@@ -334,7 +334,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [{ name = "ansible", specifier = "==13.4.0" }]
-provides-extras = ["dev"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "ansible-lint", specifier = "==25.12.2" }]

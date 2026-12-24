@@ -59,7 +59,3 @@ homebridge_xiaomi_devices:
     ip: 192.168.1.72
     model: yeelink.light.bslamp2
     token_env: XIAOMI_TOKEN_BEDSIDE
-
-# Scrypted
-scrypted_deploy_dir: /home/mrugesh/scrypted
-scrypted_timezone: Asia/Kolkata

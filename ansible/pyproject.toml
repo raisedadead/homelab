@@ -7,8 +7,5 @@ dependencies = [
   "ansible==13.4.0",
 ]
 
-[project.optional-dependencies]
-dev = []
-
 [dependency-groups]
 dev = ["ansible-lint==25.12.2"]
