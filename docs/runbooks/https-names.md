@@ -9,7 +9,7 @@ Traefik runs on the Pi with host networking, and its files are in `/opt/traefik`
 ## Before you start
 
 - [ ] You are on the home network.
-- [ ] `ssh mrugesh@home.mrugesh.net` connects to the Pi.
+- [ ] `ssh "<SSH user>@home.mrugesh.net"` connects to the Pi. Replace `<SSH user>` with the SSH user of the Pi.
 - [ ] Your checkout is on `main` and is up to date.
 - [ ] [Ansible setup](ansible-playbooks.md#set-up) is complete, and 1Password is unlocked.
 - [ ] The DNS records `home.mrugesh.net` and `*.home.mrugesh.net` are [applied](opentofu.md).
@@ -150,12 +150,12 @@ These ports work at home without the proxy and without DNS:
 | Home Assistant | `http://192.168.1.200:8123` |
 | Homebridge | `https://192.168.1.200:8581` (the browser warns about its own certificate) |
 
-If the names do not resolve, use `ssh mrugesh@192.168.1.200` in the commands on this page.
+If the names do not resolve, use `ssh "<SSH user>@192.168.1.200"` in the commands on this page.
 
 ### Proxy log
 
 ```bash
-ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 traefik'
+ssh "<SSH user>@home.mrugesh.net" 'docker logs --tail 20 traefik'
 ```
 
 ### Proxy down
@@ -165,13 +165,13 @@ ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 traefik'
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker ps -a --filter name=traefik'
+   ssh "<SSH user>@home.mrugesh.net" 'docker ps -a --filter name=traefik'
    ```
 
 2. Start it.
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker start traefik'
+   ssh "<SSH user>@home.mrugesh.net" 'docker start traefik'
    ```
 
 3. If it stops again, [read the log](#proxy-log), then run step 3 of [Set up](#set-up).
@@ -183,7 +183,7 @@ ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 traefik'
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker ps -a'
+   ssh "<SSH user>@home.mrugesh.net" 'docker ps -a'
    ```
 
 2. For Home Assistant, restart it.
@@ -191,7 +191,7 @@ ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 traefik'
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker restart homeassistant'
+   ssh "<SSH user>@home.mrugesh.net" 'docker restart homeassistant'
    ```
 
 > [!WARNING]
@@ -200,7 +200,7 @@ ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 traefik'
 **Not run**
 
 ```bash
-ssh mrugesh@home.mrugesh.net 'docker restart homebridge'
+ssh "<SSH user>@home.mrugesh.net" 'docker restart homebridge'
 ```
 
 ### Blocked device
@@ -212,7 +212,7 @@ Home Assistant blocks an address after 5 wrong passwords. The block does not exp
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'sudo cat ~/homeassistant/ip_bans.yaml'
+   ssh "<SSH user>@home.mrugesh.net" 'sudo cat ~/homeassistant/ip_bans.yaml'
    ```
 
 2. Open the file. Remove the entry of the device. Save the file.
@@ -220,7 +220,7 @@ Home Assistant blocks an address after 5 wrong passwords. The block does not exp
    **Not run**
 
    ```bash
-   ssh -t mrugesh@home.mrugesh.net 'sudo nano ~/homeassistant/ip_bans.yaml'
+   ssh -t "<SSH user>@home.mrugesh.net" 'sudo nano ~/homeassistant/ip_bans.yaml'
    ```
 
 3. Restart Home Assistant.
@@ -228,7 +228,7 @@ Home Assistant blocks an address after 5 wrong passwords. The block does not exp
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker restart homeassistant'
+   ssh "<SSH user>@home.mrugesh.net" 'docker restart homeassistant'
    ```
 
 ## Replace the key
@@ -284,7 +284,7 @@ Use these steps when the private key of the certificate leaks, or to test the DN
 1. Stop the proxy.
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker stop traefik'
+   ssh "<SSH user>@home.mrugesh.net" 'docker stop traefik'
    ```
 
 2. Move the certificate store aside.
@@ -292,13 +292,13 @@ Use these steps when the private key of the certificate leaks, or to test the DN
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'sudo mv /opt/traefik/acme/acme-production.json /opt/traefik/acme/acme-production.json.old'
+   ssh "<SSH user>@home.mrugesh.net" 'sudo mv /opt/traefik/acme/acme-production.json /opt/traefik/acme/acme-production.json.old'
    ```
 
 3. Start the proxy. It asks for a new certificate.
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker start traefik'
+   ssh "<SSH user>@home.mrugesh.net" 'docker start traefik'
    ```
 
 4. After some minutes, [check the certificate](#check). The end date must be later than before.
@@ -308,7 +308,7 @@ Use these steps when the private key of the certificate leaks, or to test the DN
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'sudo rm /opt/traefik/acme/acme-production.json.old'
+   ssh "<SSH user>@home.mrugesh.net" 'sudo rm /opt/traefik/acme/acme-production.json.old'
    ```
 
 If no certificate arrives, [read the log](#proxy-log).
@@ -327,7 +327,7 @@ To go back:
 1. Stop the proxy. Homebridge and Home Assistant continue to run.
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker stop traefik'
+   ssh "<SSH user>@home.mrugesh.net" 'docker stop traefik'
    ```
 
 2. Change each bookmark and app to the [direct ports](#direct-ports).

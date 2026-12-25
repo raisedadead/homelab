@@ -98,7 +98,7 @@ Each link is one `<li>` in [`index.html`](../../ansible/roles/services/landing/f
 5. Read the log of the container.
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker logs --tail 20 landing'
+   ssh "<SSH user>@home.mrugesh.net" 'docker logs --tail 20 landing'
    ```
 
    **You see:** at each start, one error about `storage_clean`. It is harmless, because the disk of the container is read-only.
@@ -119,7 +119,7 @@ For other faults of the name or the certificate, see [HTTPS names](https-names.m
 **Not run**
 
 ```bash
-ssh mrugesh@home.mrugesh.net 'docker start landing'
+ssh "<SSH user>@home.mrugesh.net" 'docker start landing'
 ```
 
 ## Undo
@@ -159,7 +159,7 @@ The page holds no data, so you lose nothing. These steps do not change Homebridg
    **Not run**
 
    ```bash
-   ssh mrugesh@home.mrugesh.net 'docker compose -f /opt/landing/docker-compose.yml down'
+   ssh "<SSH user>@home.mrugesh.net" 'docker compose -f /opt/landing/docker-compose.yml down'
    ```
 
 6. Remove its files.
@@ -167,5 +167,5 @@ The page holds no data, so you lose nothing. These steps do not change Homebridg
    **Not run**
 
    ```bash
-   ssh -t mrugesh@home.mrugesh.net 'sudo rm -rf /opt/landing'
+   ssh -t "<SSH user>@home.mrugesh.net" 'sudo rm -rf /opt/landing'
    ```

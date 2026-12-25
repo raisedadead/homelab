@@ -6,7 +6,12 @@ Ansible and OpenTofu read credentials from 1Password on the operator's laptop at
 
 ## Public repository
 
-Keep credentials, vault and item locators, account identifiers, hostnames, network assignments, device identifiers and inventories out of public docs. Use placeholders such as `<tailnet>` and `<host>`. The [HTTPS names](../runbooks/https-names.md) and the home address of the Pi are the exception: public DNS shows them. See [Home Assistant](home-assistant.md#do-not-commit) for configuration, exports and backups.
+Keep credentials, account identifiers, tailnet names and addresses, public addresses, device identifiers and device lists out of the repository. Use placeholders such as `<tailnet>` and `<host>`.
+
+- Allowed everywhere: private LAN addresses and the [HTTPS names](../runbooks/https-names.md).
+- Allowed in code, but not in a page: the names of 1Password vaults and items, and the SSH user of the Pi. In a page, write `<SSH user>`.
+
+See [Home Assistant](home-assistant.md#do-not-commit) for configuration, exports and backups.
 
 Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` cannot recognise every identifier or inventory. Use `gitleaks:allow` only for a confirmed false positive.
 
