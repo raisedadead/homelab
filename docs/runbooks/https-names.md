@@ -1,6 +1,6 @@
 # HTTPS names
 
-You get Home Assistant at `https://homeassistant.home.mrugesh.net`, Homebridge at `https://homebridge.home.mrugesh.net` and the [landing page](landing-page.md) at the bare name `home.mrugesh.net`, on the home network.
+You get Home Assistant at `https://homeassistant.home.mrugesh.net`, Homebridge at `https://homebridge.home.mrugesh.net` and the [landing page](landing-page.md) at the bare name `home.mrugesh.net`, on the home network. To use the names away from home, see [Away access](away-access.md).
 
 **[Set up](#set-up)** · **[Add a service](#add-a-service)** · **[Check](#check)** · **[Repair](#repair)** · **[Replace the key](#replace-the-key)** · **[Replace the certificate](#replace-the-certificate)** · **[Undo](#undo)**
 
@@ -8,13 +8,15 @@ Traefik runs on the Pi with host networking, and its files are in `/opt/traefik`
 
 ## Before you start
 
-- [ ] You are on the home network.
+- [ ] You are on the home network. The plays connect to `192.168.1.200`.
 - [ ] `ssh "<SSH user>@home.mrugesh.net"` connects to the Pi. Replace `<SSH user>` with the SSH user of the Pi.
 - [ ] Your checkout is on `main` and is up to date.
 - [ ] [Ansible setup](ansible-playbooks.md#set-up) is complete, and 1Password is unlocked.
 - [ ] The DNS records `home.mrugesh.net` and `*.home.mrugesh.net` are [applied](opentofu.md).
 - [ ] The `bootstrap` stack made the [DNS token of the proxy](../reference/secrets.md#proxy-dns-token).
 - [ ] If Home Assistant runs, its [proxy settings](../sites/arpigesh.md#home-assistant-proxy-settings) are confirmed. Without them, the play fails.
+
+After the setup of [away access](away-access.md), a Mac with Tailscale on gets the Tailscale address of the Pi for these names. The checks on this page then test the path over Tailscale. An `ssh` command with the name then uses Tailscale SSH, which needs [two access rules](../reference/tailscale.md#access-rules). If it fails, use `192.168.1.200`.
 
 ## Set up
 
@@ -139,6 +141,7 @@ For an app that serves HTTPS with its own certificate, use an `https://` URL and
 | Certificate warning | [Read the certificate](#check). If the issuer has `STAGING`, run step 3 of [Set up](#set-up). If the name has two labels before `home`, use one label. |
 | `403`, or a device cannot log in to Home Assistant | See [Blocked device](#blocked-device). |
 | No internet, and the names do not resolve | Use the [direct ports](#direct-ports). |
+| The names do not resolve with Tailscale on | See [Away access repair](away-access.md#repair). |
 | Connection refused on both names | See [Proxy down](#proxy-down). |
 
 ### Direct ports

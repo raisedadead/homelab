@@ -52,7 +52,7 @@ Do these steps once in each checkout. A new worktree needs them again, also `dir
 | Playbook | Purpose | Tags |
 |---|---|---|
 | `bootstrap.yml` | Set up user, SSH, locale, hostname and daily security updates on a reachable host | `user`, `ssh`, `locale`, `hostname`, `updates` |
-| `services.yml` | Install Docker, Tailscale, the landing page and the Traefik proxy | `docker`, `tailscale`, `landing`, `traefik` |
+| `services.yml` | Install Docker, Tailscale, dnsmasq for [away access](away-access.md), the landing page and the Traefik proxy | `docker`, `tailscale`, `dnsmasq`, `landing`, `traefik` |
 | `apps.yml` | Deploy apps selected by `<app>_stack` membership or `deploy_apps` | `apps`, `homeassistant`, `homebridge` |
 | `site.yml` | Import `bootstrap.yml`, `services.yml` and `apps.yml`, in that order | `bootstrap`, `services`, `apps` and role tags |
 | `maintenance/check.yml` | Show system status | — |
@@ -164,4 +164,4 @@ For a change in the repository, [revert it on `main` and run the play again](../
 
 ## Tailscale enrollment
 
-The role runs `tailscale up` if status fails, the backend is not running or the hostname differs. It reads the 1Password key for that step. Tags, Tailscale SSH and exit-node advertisement are join options, not settings reconciled on an already running node with the expected hostname. Certificate generation is separate. See [Tailscale](../reference/tailscale.md) and [Secrets Management](../reference/secrets.md#tailscale-auth-key).
+The role runs `tailscale up` if status fails, the backend is not running or the hostname differs. It reads the 1Password key for that step. Tags, Tailscale SSH and exit-node advertisement are join options, not settings reconciled on an already running node with the expected hostname. The use of tailnet DNS (`tailscale_accept_dns`) is different: the role sets it on each run. Certificate generation is separate. See [Tailscale](../reference/tailscale.md) and [Secrets Management](../reference/secrets.md#tailscale-auth-key).

@@ -2,17 +2,20 @@
 
 This page shows how the parts of the homelab fit.
 
-## Service access at home
+## Service access
 
 Debian runs host functions such as Wi-Fi, SSH and time sync. Stay with Docker Compose, not Kubernetes. Discovery and HomeKit pairing stay on the LAN, outside any web proxy.
 
 ```mermaid
 flowchart LR
-    accTitle: Service access on the home network
-    accDescr: A phone or laptop at home asks the router and public DNS for the name, then connects over HTTPS to Traefik on the Pi. Traefik connects to Home Assistant, Homebridge and the landing page on loopback, and uses HTTP port 8080 for the landing page. Apple Home connects to Homebridge directly, with no proxy.
-    client["Phone or laptop at home"] -->|"Looks up the name"| dns["Router and public DNS"]
+    accTitle: Service access at home and over Tailscale
+    accDescr: A phone or laptop at home with Tailscale off asks the router and public DNS for the name, then connects over HTTPS to Traefik on the Pi. Traefik connects to Home Assistant, Homebridge and the landing page on loopback, and uses HTTP port 8080 for the landing page. A phone or laptop with Tailscale on asks dnsmasq on the Pi for the name, then connects over HTTPS to Traefik through Tailscale. Apple Home connects to Homebridge directly, with no proxy.
+    client["Phone or laptop at home, Tailscale off"] -->|"Looks up the name"| dns["Router and public DNS"]
     client -->|"HTTPS"| traefik
+    remote["Phone or laptop, Tailscale on"] -->|"Looks up the name"| dnsmasq
+    remote -->|"HTTPS over Tailscale"| traefik
     subgraph pi["Pi"]
+        dnsmasq["dnsmasq, on Tailscale only"]
         traefik["Traefik"] -->|"Loopback HTTP 8123"| ha["Home Assistant"]
         traefik -->|"Loopback HTTPS 8581"| hb["Homebridge"]
         traefik -->|"Loopback HTTP 8080"| landing["Landing page"]
@@ -20,7 +23,7 @@ flowchart LR
     apple["Apple Home"] -->|"HomeKit, no proxy"| hb
 ```
 
-The Pi is not a DNS server for the home. The direct ports stay open at home. See the [HTTPS names runbook](runbooks/https-names.md).
+The Pi is a DNS server for its own names on Tailscale, and not for the home. The direct ports stay open at home. See the [HTTPS names](runbooks/https-names.md) and [Away access](runbooks/away-access.md) runbooks.
 
 ## Restore order
 

@@ -42,14 +42,23 @@ A router lease or DNS answer does not prove identity. For a new or rebuilt host,
    ssh -S none -o StrictHostKeyChecking=ask "<SSH user>@<LAN address>" hostname
    ```
 
-4. Find the `ansible_host` of `home` in the inventory. Later plays connect to it. The commands call it `<host name>`.
-5. Enroll that name too, with the same fingerprint check.
+4. The `ansible_host` of `home` is `192.168.1.200`, and later plays connect to it. If `<LAN address>` is different, enroll `192.168.1.200` too, with the same fingerprint check.
 
    **Not run**
 
    ```bash
-   ssh -S none -o StrictHostKeyChecking=ask "<SSH user>@<host name>" hostname
+   ssh -S none -o StrictHostKeyChecking=ask "<SSH user>@192.168.1.200" hostname
    ```
+
+5. Turn Tailscale off on the Mac, so that the name gives the LAN address. The `ssh` commands of other runbooks use the name, so enroll it too, with the same fingerprint check.
+
+   **Not run**
+
+   ```bash
+   ssh -S none -o StrictHostKeyChecking=ask "<SSH user>@home.mrugesh.net" hostname
+   ```
+
+6. Turn Tailscale on again.
 
 ### 3. Run the plays
 
@@ -70,7 +79,7 @@ These plays have no dry run: a new host has no Docker or Tailscale yet. The [reh
 
    **You see:** `unreachable=0` and `failed=0` in the play recap.
 
-4. Run the services play. It joins the tailnet and deploys the [HTTPS names](https-names.md). Approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key) and of the [proxy DNS token](../reference/secrets.md#proxy-dns-token).
+4. Run the services play. It joins the tailnet, installs dnsmasq for [away access](away-access.md) and deploys the [HTTPS names](https-names.md). Approve the 1Password read of the [one-time auth key](../reference/secrets.md#make-a-new-key) and of the [proxy DNS token](../reference/secrets.md#proxy-dns-token).
 
    **Not run**
 
@@ -82,7 +91,8 @@ These plays have no dry run: a new host has no Docker or Tailscale yet. The [reh
    **If not:** go to [Repair](#repair).
 
 5. Check for a pending exit-node approval, if one is required.
-6. For a new host, [deploy the apps](#deploy-the-apps).
+6. After a rebuild, the Pi has a new Tailscale address. [Change the 1Password field and apply](away-access.md#new-address).
+7. For a new host, [deploy the apps](#deploy-the-apps).
 
 ## Rebuild an existing host
 
@@ -306,7 +316,7 @@ The `-i` replaces the site inventory, so the plays read no secret of the site. T
    **Not run**
 
    ```bash
-   ansible-playbook -i ../.scratchpad/rehearsal/hosts.yml playbooks/services.yml -l rehearsal --skip-tags tailscale-configure,traefik
+   ansible-playbook -i ../.scratchpad/rehearsal/hosts.yml playbooks/services.yml -l rehearsal --skip-tags tailscale-configure,dnsmasq,traefik
    ```
 
 4. Run apps.
@@ -373,12 +383,14 @@ The `-i` replaces the site inventory, so the plays read no secret of the site. T
    ssh-keygen -R "<LAN address>"
    ```
 
+   If `<LAN address>` is not `192.168.1.200`, run the command again with `192.168.1.200`.
+
 6. Remove the stale entry of the name.
 
    **Not run**
 
    ```bash
-   ssh-keygen -R "<host name>"
+   ssh-keygen -R "home.mrugesh.net"
    ```
 
 7. Repeat [first contact](#2-first-contact-over-the-lan).

@@ -1,12 +1,12 @@
 # Landing page
 
-You get one page at `https://home.mrugesh.net` with a link to each service, on the home network.
+You get one page at `https://home.mrugesh.net` with a link to each service, on the home network. To open it away from home, see [Away access](away-access.md).
 
 **[Set up](#set-up)** · **[Change a link](#change-a-link)** · **[Check](#check)** · **[Repair](#repair)** · **[Undo](#undo)**
 
 The page is only a door to the services. It has no status, no data and no controls for them. Do not add any.
 
-A Caddy container named `landing` serves the page from `/opt/landing` on the Pi. It uses host networking and listens on `127.0.0.1:8080`. Traefik sends the bare name `home.mrugesh.net` to it. Anyone on the home network can open the page, with no login.
+A Caddy container named `landing` serves the page from `/opt/landing` on the Pi. It uses host networking and listens on `127.0.0.1:8080`. Traefik sends the bare name `home.mrugesh.net` to it. Anyone on the home network can open the page, with no login. After the setup of [away access](away-access.md), a tailnet device that the [access rules](../reference/tailscale.md#access-rules) let reach the Pi can also open it.
 
 The page and its two icons are files in the [`landing` role](../../ansible/roles/services/landing/). The icons `home-assistant.svg` and `homebridge.svg` come from [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons/tree/a3b1928ca23eb004d33577c7473474aeb0d58bef) at commit `a3b1928ca23eb004d33577c7473474aeb0d58bef`, under Apache-2.0.
 
