@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: mrugesh
+  description: Daily Debian security updates with unattended-upgrades
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+
+dependencies: []

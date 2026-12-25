@@ -1,0 +1,49 @@
+---
+# Updates setup tasks
+
+- name: Ensure unattended-upgrades is installed
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: updates_package
+
+- name: Install the apt configuration for security updates
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/apt/apt.conf.d/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - 20auto-upgrades
+    - 52-homelab-unattended-upgrades
+  register: updates_config
+
+- name: Check what unattended-upgrades may install
+  when: not (ansible_check_mode and (updates_package is changed or updates_config is changed))
+  block:
+    - name: Read the apt configuration
+      ansible.builtin.command:
+        cmd: apt-config dump
+      register: updates_apt_config
+      changed_when: false
+      check_mode: false
+
+    - name: Allow Debian security updates only, with no automatic reboot
+      ansible.builtin.assert:
+        that:
+          - >-
+            updates_apt_config.stdout_lines
+            | select('match', '(?i)Unattended-Upgrade::(Origins-Pattern|Allowed-Origins)::')
+            | list == [updates_expected_origin]
+          - >-
+            'Unattended-Upgrade::Automatic-Reboot "false";' in updates_apt_config.stdout_lines
+        fail_msg: >-
+          apt-config dump does not give Debian security as the only origin with no automatic reboot.
+          Look for another file in /etc/apt/apt.conf.d.
+      vars:
+        updates_expected_origin: >-
+          Unattended-Upgrade::Origins-Pattern::
+          "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";

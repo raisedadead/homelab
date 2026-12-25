@@ -6,6 +6,7 @@
 #   - ssh: SSH hardening
 #   - locale: Locale configuration
 #   - hostname: FQDN hostname setup
+#   - updates: Daily Debian security updates
 
 - name: Bootstrap new host
   hosts: all
@@ -24,6 +25,9 @@
 
     - role: base/hostname
       tags: [bootstrap, hostname]
+
+    - role: base/updates
+      tags: [bootstrap, updates]
 
   post_tasks:
     - name: Display bootstrap completion
