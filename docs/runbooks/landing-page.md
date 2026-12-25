@@ -22,7 +22,7 @@ Run the commands from `ansible/`, on `main`.
 1. Do a dry run, and read each change.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags landing,traefik --check --diff
+   ansible-playbook playbooks/services.yml -l home --tags landing,traefik --check --diff
    ```
 
    **You see:** `failed=0` in the play recap.
@@ -33,7 +33,7 @@ Run the commands from `ansible/`, on `main`.
 2. Deploy.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags landing,traefik
+   ansible-playbook playbooks/services.yml -l home --tags landing,traefik
    ```
 
    **You see:** `failed=0`.\
@@ -48,7 +48,7 @@ Each link is one `<li>` in [`index.html`](../../ansible/roles/services/landing/f
 3. From `ansible/`, do a dry run.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags landing --check --diff
+   ansible-playbook playbooks/services.yml -l home --tags landing --check --diff
    ```
 
 4. Deploy. This does not restart Traefik.
@@ -56,7 +56,7 @@ Each link is one `<li>` in [`index.html`](../../ansible/roles/services/landing/f
    **Not run**
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags landing
+   ansible-playbook playbooks/services.yml -l home --tags landing
    ```
 
    **You see:** `failed=0`.
@@ -140,7 +140,7 @@ The page holds no data, so you lose nothing. These steps do not change Homebridg
    **Not run**
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik --check --diff
+   ansible-playbook playbooks/services.yml -l home --tags traefik --check --diff
    ```
 
 > [!WARNING]
@@ -151,7 +151,7 @@ The page holds no data, so you lose nothing. These steps do not change Homebridg
    **Not run**
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik
+   ansible-playbook playbooks/services.yml -l home --tags traefik
    ```
 
 5. Stop and remove the container.

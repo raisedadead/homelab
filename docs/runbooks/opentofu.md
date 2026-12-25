@@ -52,7 +52,15 @@ Use these steps only for the first bootstrap apply. The first apply creates the 
    tofu init -reconfigure
    ```
 
-7. Apply. Approve only creation of the intended bootstrap resources, with no changes or deletions to existing resources.
+7. Read the plan. Stop if it changes or deletes a resource that exists.
+
+   **Not run**
+
+   ```sh
+   tofu plan
+   ```
+
+8. Apply. Approve only creation of the intended bootstrap resources, with no changes or deletions to existing resources.
 
    ```sh
    tofu apply
@@ -60,9 +68,9 @@ Use these steps only for the first bootstrap apply. The first apply creates the 
 
    **If not:** keep the local state and `override.tf`. Fix the cause, and review the plan against that state before you try again. The 1Password item can exist before the apply finishes.
 
-8. After a successful apply, remove the `override.tf` that you created.
-9. Run `direnv reload`, and wait for the prompt to load the new R2 keys.
-10. Migrate the state. Before you approve the copy, confirm the local source and the intended empty R2 destination. Stop if remote state already exists.
+9. After a successful apply, remove the `override.tf` that you created.
+10. Run `direnv reload`, and wait for the prompt to load the new R2 keys.
+11. Migrate the state. Before you approve the copy, confirm the local source and the intended empty R2 destination. Stop if remote state already exists.
 
     ```sh
     tofu init -migrate-state
@@ -70,7 +78,7 @@ Use these steps only for the first bootstrap apply. The first apply creates the 
 
     **If not:** keep the local state, and stop until you know which copy is authoritative.
 
-11. Confirm that R2 holds the migrated state and that OpenTofu uses it.
+12. Confirm that R2 holds the migrated state and that OpenTofu uses it.
 
     ```sh
     tofu plan -detailed-exitcode
@@ -79,7 +87,7 @@ Use these steps only for the first bootstrap apply. The first apply creates the 
     **You see:** exit code 0.\
     **If not:** keep the local state, and stop until you know which copy is authoritative.
 
-12. Only then, delete `terraform.tfstate` and `terraform.tfstate.backup`.
+13. Only then, delete `terraform.tfstate` and `terraform.tfstate.backup`.
 
 ## Plan and apply a stack
 
@@ -160,7 +168,7 @@ Keep state out of Git and shared logs.
 
 ### Backend changed
 
-Stop and locate the current state. Use `tofu init -reconfigure` only if the intended backend already holds it and no copy is needed. If you confirm that the bootstrap migration is still pending, use step 10 of [Set up](#set-up). A local file alone does not tell you whether the migration succeeded.
+Stop and locate the current state. Use `tofu init -reconfigure` only if the intended backend already holds it and no copy is needed. If you confirm that the bootstrap migration is still pending, use step 11 of [Set up](#set-up). A local file alone does not tell you whether the migration succeeded.
 
 ## Undo
 

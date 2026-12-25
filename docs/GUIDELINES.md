@@ -32,13 +32,18 @@ This page tells you how to write a page in `docs/`.
 - Do not write a secret, a private device name or a device ID.
 - Write no 1Password reference beyond what [Secrets](reference/secrets.md#public-repository) allows.
 - Obey the [list of values to keep out](reference/home-assistant.md#do-not-commit).
-- Use a placeholder such as `<host>`, or a variable such as `"${TARGET:?}"`.
+- Use a placeholder such as `<host>`.
 
 ## Steps and commands
 
 - Put one action in each numbered step.
-- Give one complete command, as a person types it.
-- Say what the reader must set or replace, before the command.
+- Give one complete, literal command, as a person pastes it.
+- Do not make the reader set a shell variable first. Use a placeholder such as `<LAN address>`. A hidden prompt or a variable that protects a secret is permitted.
+- Say what the reader must replace, before the command.
+- Write `ansible-playbook` with no wrapper before it, such as `uv run` or `direnv exec`, and no path to the tool. Run it from `ansible/`: direnv puts it on `PATH`.
+- For the site host, use `-l home` and no `-i`: `ansible/.envrc` sets the inventory.
+- Put one run in each step. Give the dry run first, as its own step, then the real run. If a dry run cannot work, say why.
+- Use [one checkout for the whole command](runbooks/ansible-playbooks.md#usage).
 - Run each command once before the page lands. If you did not run it, write **Not run** above it.
 - After a step that can fail, add **You see** with the exact text or exit code.
 - Put a warning before its step, never after it.

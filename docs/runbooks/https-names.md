@@ -23,7 +23,7 @@ Use these steps for the first deploy. Run the commands from `ansible/`.
 1. Do a dry run, and read each change.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik --check --diff
+   ansible-playbook playbooks/services.yml -l home --tags traefik --check --diff
    ```
 
    **You see:** `failed=0` in the play recap.
@@ -31,7 +31,7 @@ Use these steps for the first deploy. Run the commands from `ansible/`.
 2. Deploy with a test certificate. Browsers warn about this certificate until the next step.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik -e traefik_acme_ca=staging
+   ansible-playbook playbooks/services.yml -l home --tags traefik -e traefik_acme_ca=staging
    ```
 
    **You see:** `failed=0`.\
@@ -40,7 +40,7 @@ Use these steps for the first deploy. Run the commands from `ansible/`.
 3. Deploy with the trusted certificate.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik
+   ansible-playbook playbooks/services.yml -l home --tags traefik
    ```
 
    **You see:** `failed=0`. The play checks the certificate, each service that runs, an unknown name and the redirect.\
@@ -65,21 +65,21 @@ The wildcard record and certificate cover the new name. You add no DNS record.
 3. From `ansible/`, do a dry run.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik --check --diff
+   ansible-playbook playbooks/services.yml -l home --tags traefik --check --diff
    ```
 
 4. Deploy. The play fails if a running app does not give `200` at `/`.
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik
+   ansible-playbook playbooks/services.yml -l home --tags traefik
    ```
 
-5. Set `NAME` to the new name, then open it. The play skips a service that does not run.
+5. Open the new name. Replace `<name>`. The play skips a service that does not run.
 
    **Not run**
 
    ```bash
-   curl -sS -o /dev/null -w '%{http_code}\n' "https://${NAME:?}.home.mrugesh.net/"
+   curl -sS -o /dev/null -w '%{http_code}\n' "https://<name>.home.mrugesh.net/"
    ```
 
    **You see:** `200`, or a redirect such as `302`.
@@ -238,7 +238,17 @@ Use these steps when the DNS token of the proxy leaks or stops to work.
 > [!CAUTION]
 > The apply deletes the old token. You cannot get it back.
 
-1. From `terraform/bootstrap` on `main`, [load the stack](opentofu.md#before-you-start), then replace the token.
+1. From `terraform/bootstrap` on `main`, [load the stack](opentofu.md#before-you-start), then read the plan.
+
+   **Not run**
+
+   ```bash
+   tofu plan -replace=cloudflare_account_token.acme_dns
+   ```
+
+   Go on only if the plan replaces this token and updates its 1Password item, with no other change.
+
+2. Replace the token. Approve only the same plan.
 
    **Not run**
 
@@ -246,14 +256,20 @@ Use these steps when the DNS token of the proxy leaks or stops to work.
    tofu apply -replace=cloudflare_account_token.acme_dns
    ```
 
-   Approve only if the plan replaces this token and updates its 1Password item, with no other change.
-
-2. From `ansible/`, copy the new token to the Pi. The play restarts the proxy.
+3. From `ansible/`, do a dry run.
 
    **Not run**
 
    ```bash
-   ansible-playbook playbooks/services.yml --tags traefik
+   ansible-playbook playbooks/services.yml -l home --tags traefik --check --diff
+   ```
+
+4. Copy the new token to the Pi. The play restarts the proxy.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/services.yml -l home --tags traefik
    ```
 
 The play passes with the old certificate, so it does not test the new token. The next renewal does. To test it now, [replace the certificate](#replace-the-certificate).

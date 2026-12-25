@@ -44,7 +44,7 @@ Generate a one-time, pre-approved key with the site's configured tags in the [Ta
 
 ### Test the key without showing it
 
-From `ansible/`, set `TAILSCALE_AUTH_KEY_REF` to the private 1Password reference and `INVENTORY_HOST` to the target inventory name. Approve each read. These checks verify the prefix, not whether the key is unused or unexpired.
+From `ansible/`, set `TAILSCALE_AUTH_KEY_REF` to the private 1Password reference. Approve each read. These checks verify the prefix, not whether the key is unused or unexpired.
 
 ```bash
 op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^tskey-auth-'
@@ -52,8 +52,10 @@ op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^ts
 
 **You see:** `1`.
 
+**Not run**
+
 ```bash
-ansible localhost -m ansible.builtin.debug -e "target=${INVENTORY_HOST:?}" -a "msg={{ hostvars[target].tailscale_auth_key is match('tskey-auth-') }}"
+ansible localhost -m ansible.builtin.debug -a "msg={{ hostvars['home'].tailscale_auth_key is match('tskey-auth-') }}"
 ```
 
 **You see:** `"msg": true`.

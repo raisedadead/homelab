@@ -18,11 +18,13 @@ Home Assistant does not apply rule 3 itself. When the device name has the room a
 
 ## Change a name with hass-cli
 
-Set `HASS_URL` to the server URL and `HASS_TOKEN_REF` to the 1Password reference from your private operator configuration. `op run` supplies the resolved `HASS_TOKEN` to `hass-cli`.
+Set `HASS_TOKEN_REF` to the 1Password reference from your private operator configuration. Replace `<server URL>` with the server URL. `op run` supplies the resolved `HASS_TOKEN` to `hass-cli`.
+
+**Not run**
 
 ```sh
 HASS_TOKEN="${HASS_TOKEN_REF:?}" op run --account "${OP_ACCOUNT:?}" -- \
-  uvx --from homeassistant-cli==1.0.1 hass-cli -s "${HASS_URL:?}" device list
+  uvx --from homeassistant-cli==1.0.1 hass-cli -s "<server URL>" device list
 ```
 
 Replace `device list` with one of these commands:
@@ -60,13 +62,23 @@ These on-demand copies contain credentials and are not an atomic backup of both 
 > [!CAUTION]
 > This restore replaces the data of both apps. Homebridge is stopped during the restore, and the apps deploy at the end can restart or replace it.
 
-Verify the archive with `scripts/home-snapshot verify "${file:?}"`. Keep both services stopped and confirm their mount paths. Set `PI_HOST` to the SSH user and independently verified replacement LAN address, `OP_ACCOUNT` to the approved account and `AGE_KEY_REF` to the original identity's secret reference. Stream to a fresh staging directory on the replacement, not to either live mount:
+Verify the archive. Replace `<snapshot file>`.
+
+**Not run**
+
+```sh
+scripts/home-snapshot verify "<snapshot file>"
+```
+
+Keep both services stopped and confirm their mount paths. Set `OP_ACCOUNT` to the approved account and `AGE_KEY_REF` to the original identity's secret reference. Replace `<SSH user>` and `<LAN address>` with the SSH user and the independently verified replacement LAN address. Stream to a fresh staging directory on the replacement, not to either live mount:
+
+**Not run**
 
 ```sh
 set -o pipefail
 op read --account "${OP_ACCOUNT:?}" "${AGE_KEY_REF:?}" |
-  age -d -i - "${file:?}" |
-  ssh -S none -T -o BatchMode=yes -o StrictHostKeyChecking=yes "${PI_HOST:?}" \
+  age -d -i - "<snapshot file>" |
+  ssh -S none -T -o BatchMode=yes -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \
     'umask 077 && mkdir "$HOME/home-restore" && sudo -n tar -xzpf - --numeric-owner -C "$HOME/home-restore" 2>/dev/null'
 ```
 

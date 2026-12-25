@@ -9,10 +9,12 @@ See [Architecture](../architecture.md) for topology and the [site guide](../site
 ## Before you start
 
 - [ ] `uv` and `direnv` are installed.
-- [ ] `OP_ACCOUNT` is set in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets).
+- [ ] `OP_ACCOUNT` is set in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets). Git does not track that file, so a new worktree does not have it.
 - [ ] 1Password is unlocked.
 
 ## Set up
+
+Do these steps once in each checkout. A new worktree needs them again, also `direnv allow`.
 
 1. Go to the Ansible folder.
 
@@ -44,7 +46,7 @@ See [Architecture](../architecture.md) for topology and the [site guide](../site
    direnv allow
    ```
 
-`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv adds `.venv/bin` to `PATH`, sets `ANSIBLE_INVENTORY` and loads the Homebridge environment from 1Password.
+`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv puts `ansible-playbook` on `PATH`, sets `ANSIBLE_INVENTORY` to the site inventory and loads the Homebridge environment from 1Password.
 
 ## Playbooks
 
@@ -61,15 +63,32 @@ See [Architecture](../architecture.md) for topology and the [site guide](../site
 `site.yml` selects apps as `apps.yml` does. App tags do not bypass eligibility.
 
 > [!WARNING]
-> `site.yml` and `apps.yml` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped. For a change to the host only, leave the apps alone:
->
-> ```bash
-> ansible-playbook playbooks/site.yml -l "${TARGET:?}" --tags bootstrap,services
-> ```
+> `site.yml` and `apps.yml` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped.
+
+For a change to the host only, leave the apps alone:
+
+1. From `ansible/`, do a dry run, and read each change.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/site.yml -l home --tags bootstrap,services --check --diff
+   ```
+
+2. Run the play.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/site.yml -l home --tags bootstrap,services
+   ```
 
 ## Usage
 
-Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#strict-ansible-ssh).
+Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#strict-ansible-ssh). The commands use `-l home` and no `-i`, because direnv sets the site inventory.
+
+> [!IMPORTANT]
+> Use one checkout for the whole command. Do not give it a path into another clone or worktree: that mixes the code of two branches.
 
 Without a limit, maintenance targets the entire inventory. Updates and reboots default to one host at a time, not one host total. Use `ansible-playbook -l` for single-host maintenance.
 
@@ -78,27 +97,48 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
 > [!WARNING]
 > The update can restart Docker, and Homebridge with it. The reboot restarts Homebridge, and a shutdown stops it.
 
-1. Set `INVENTORY` to the intended inventory path and `TARGET` to one inventory host.
-2. Preview the selection.
-
-   ```bash
-   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}" --list-hosts
-   ```
-
-3. To upgrade the packages, run the update.
+1. Preview the selection.
 
    **Not run**
 
    ```bash
-   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}"
+   ansible-playbook playbooks/maintenance/update.yml -l home --list-hosts
    ```
 
-4. To reboot, run the reboot.
+   **You see:** `hosts (1):`, then `home`.
+
+2. To upgrade the packages, first do a dry run.
 
    **Not run**
 
    ```bash
-   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/reboot.yml -l "${TARGET:?}"
+   ansible-playbook playbooks/maintenance/update.yml -l home --check --diff
+   ```
+
+   The dry run does not refresh the package lists: it uses the lists already on the Pi. It can miss a Docker upgrade that restarts Homebridge.
+
+3. Run the update.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/maintenance/update.yml -l home
+   ```
+
+4. To reboot, first do a dry run. It reboots nothing.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/maintenance/reboot.yml -l home --check --diff
+   ```
+
+5. Run the reboot.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook playbooks/maintenance/reboot.yml -l home
    ```
 
 ## Check
@@ -108,7 +148,7 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
    **Not run**
 
    ```bash
-   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/check.yml -l "${TARGET:?}"
+   ansible-playbook playbooks/maintenance/check.yml -l home
    ```
 
    **You see:** disk, memory, containers and the Tailscale state. The play does not fail when a container or Tailscale is down, so read the output.

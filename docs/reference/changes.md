@@ -21,7 +21,7 @@ This page gives the one way to change each part, for people and for agents.
 4. Do a dry run first: `tofu plan`, or `ansible-playbook --check --diff`. The Ansible dry run needs a host that already has Docker and Tailscale; for a new host, use the [rehearsal](../runbooks/bootstrap.md#rehearse-before-erasing).
 5. Read the dry run. Stop if it shows a change that you did not expect.
 6. Give another person a command only after its dry run passed.
-7. Load the secrets of a folder before you run its commands. After `direnv allow` or `cd`, wait for the next prompt: do not paste the next command with it.
+7. Load the secrets of a folder before you run its commands. A `cd` into an allowed folder loads them at once, so you can paste the `cd` and the command together. After `direnv allow` or `direnv reload`, wait for the next prompt. If direnv says `is blocked`, stop and allow the folder first. Do not go around it.
 
 `scripts/home-snapshot` makes [encrypted snapshots](home-assistant.md#encrypted-snapshots) of Home Assistant and Homebridge data. Do not add tools to `scripts/`.
 

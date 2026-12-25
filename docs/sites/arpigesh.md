@@ -27,7 +27,7 @@ To deploy, check or repair the names, use the [HTTPS names runbook](../runbooks/
 
 ## Service changes
 
-Run from `ansible/`, where [strict SSH](../runbooks/bootstrap.md#strict-ansible-ssh) applies. Verify the [direct LAN SSH destination](../runbooks/bootstrap.md#2-first-contact-over-the-lan). Set `INVENTORY` to the private inventory path, `LAB_HOST` to its single target, `LAB_USER` to the SSH user and `LAN_ADDRESS` to the verified Pi address for the direct `ssh` commands, not a tailnet alias. On a new or rebuilt host, also add `-e "ansible_host=${LAN_ADDRESS:?}"` to the plays.
+Run from `ansible/`, where [strict SSH](../runbooks/bootstrap.md#strict-ansible-ssh) applies. Verify the [direct LAN SSH destination](../runbooks/bootstrap.md#2-first-contact-over-the-lan). In the `ssh` commands, replace `<SSH user>` and `<LAN address>` with the SSH user and the verified Pi address, not a tailnet alias. On a new or rebuilt host, also add `-e "ansible_host=<LAN address>"` to the plays.
 
 ### Homebridge
 
@@ -38,32 +38,73 @@ A new `homebridge_version` in the repository takes effect at the next `site.yml`
 
 Save changes in the Homebridge UI. A normal deploy preserves `config.json`, including a restored copy. Only a missing file is seeded from `roles/apps/homebridge/templates/config.json.j2`, host variables and [Homebridge secrets](../reference/secrets.md#homebridge-secrets).
 
-```sh
-ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge
-```
+To deploy Homebridge:
+
+1. Do a dry run, and read each change.
+
+   **Not run**
+
+   ```sh
+   ansible-playbook playbooks/apps.yml -l home --tags homebridge --check --diff
+   ```
+
+2. Deploy.
+
+   **Not run**
+
+   ```sh
+   ansible-playbook playbooks/apps.yml -l home --tags homebridge
+   ```
 
 Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) after UI changes and before replacing the config. Keep the age key in the private password manager. A template is not a backup of plugins, pairings or UI settings. Keep config and candidate files out of logs and Git.
 
 To compare without restarting Homebridge, render a root-only candidate and compare bytes without printing values. `cmp` exits 0 for identical files, 1 for differences and otherwise indicates an error.
 
-```sh
-ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge -e homebridge_render_only=true
-ssh -S none -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
-  'sudo cmp -s ~/homebridge/homebridge/config.json ~/homebridge/homebridge/config.json.candidate'
-```
+1. Render the candidate. A dry run writes no file, so this step has none.
 
-After checking the result, remove the candidate:
+   **Not run**
 
-```sh
-ssh -S none -o StrictHostKeyChecking=yes "${LAB_USER:?}@${LAN_ADDRESS:?}" \
-  'sudo rm -f ~/homebridge/homebridge/config.json.candidate'
-```
+   ```sh
+   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_render_only=true
+   ```
+
+2. Compare the two files.
+
+   **Not run**
+
+   ```sh
+   ssh -S none -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \
+     'sudo cmp -s ~/homebridge/homebridge/config.json ~/homebridge/homebridge/config.json.candidate'
+   ```
+
+3. After you check the result, remove the candidate.
+
+   **Not run**
+
+   ```sh
+   ssh -S none -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \
+     'sudo rm -f ~/homebridge/homebridge/config.json.candidate'
+   ```
 
 If the files differ, prefer selective UI edits. To **replace the entire file**, first reconcile UI changes and verify the bridge IDs and PIN privately. This renders again from current inputs, not from the candidate, and can restart Homebridge. Never set the replacement flag in inventory.
 
-```sh
-ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homebridge -e homebridge_replace_config=true
-```
+1. Do a dry run.
+
+   **Not run**
+
+   ```sh
+   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_replace_config=true --check --diff
+   ```
+
+   This dry run shows only that the file changes, not what changes, because the role hides the values. To check the content, render and compare the candidate, as above.
+
+2. Replace the file.
+
+   **Not run**
+
+   ```sh
+   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_replace_config=true
+   ```
 
 ### Home Assistant
 
@@ -73,14 +114,18 @@ The live [HTTP server settings](https://www.home-assistant.io/integrations/http/
 
 On a provisioned host, review the dry-run diff privately:
 
+**Not run**
+
 ```sh
-ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homeassistant --check --diff
+ansible-playbook playbooks/apps.yml -l home --tags homeassistant --check --diff
 ```
 
 Apply only after reconciling the HTTP settings and approving the diff:
 
+**Not run**
+
 ```sh
-ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homeassistant
+ansible-playbook playbooks/apps.yml -l home --tags homeassistant
 ```
 
 **You see:** `unreachable=0` and `failed=0` in the play recap.
