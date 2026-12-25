@@ -75,3 +75,5 @@ jobs:
         run: ansible-lint
       - name: Check the syntax of each playbook
         run: ansible-playbook --syntax-check -i inventories/arpigesh/hosts.yml playbooks/*.yml playbooks/maintenance/*.yml
+      - name: Test the Homebridge secrets
+        run: ansible-playbook -i localhost, tests/homebridge-secrets.yml
