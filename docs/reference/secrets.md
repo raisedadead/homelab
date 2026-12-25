@@ -34,7 +34,7 @@ The `services/traefik` role uses `traefik_cloudflare_dns_token` to get and renew
 
 Run the play from `ansible/`. Its `.envrc` loads `OP_ACCOUNT` from the root `.envrc` and uses `op run --environment` with the configured 1Password Environment ID, not its name. Keep pairing PINs, device tokens and bridge IDs private.
 
-To change a value, open **Developer > View Environments** in 1Password, edit the configured Environment, then run `direnv reload` in `ansible/`. Follow the [Homebridge procedure](../sites/arpigesh.md#homebridge) to reconcile the live config. The role reads environment values when seeding, rendering a candidate or explicitly replacing the config. Normal runs preserve UI edits and do not rotate credentials.
+To change a value, open **Developer > View Environments** in 1Password, edit the configured Environment, then run `direnv reload` in `ansible/`. To reconcile the live config, see [Change the config from Git](../runbooks/homebridge.md#change-the-config-from-git). The role reads environment values when seeding, rendering a candidate or explicitly replacing the config. Normal runs preserve UI edits and do not rotate credentials.
 
 ## Workflow
 

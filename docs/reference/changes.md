@@ -12,6 +12,7 @@ This page gives the one way to change each part, for people and for agents.
 | An app or a service in a container | Docker Compose, from the template in its role | The play that has the role |
 | A job that you do more than once | An Ansible playbook in `playbooks/maintenance/` | `ansible-playbook` in `ansible/` |
 | Homebridge and Home Assistant settings | Their own web pages | See the [site guide](../sites/arpigesh.md) |
+| Homebridge plugins and their versions | Ansible, the `homebridge` role | See the [Homebridge runbook](../runbooks/homebridge.md#add-a-plugin) |
 
 ## Rules
 
@@ -32,3 +33,5 @@ This page gives the one way to change each part, for people and for agents.
 ## Undo
 
 Revert the commit on `main`, then apply again in the same way. To go back to data from before a change, use an [encrypted snapshot](home-assistant.md#encrypted-snapshots).
+
+A revert does not bring back an older Homebridge core. See [Undo in the Homebridge runbook](../runbooks/homebridge.md#undo).

@@ -15,6 +15,20 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It u
 
 Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
 
+## Main app for each device
+
+Each kind of device has one main app. Add, name and automate the device there. For the role of Home Assistant, see [what it is for](../reference/home-assistant.md#what-home-assistant-is-for).
+
+| Kind of device | Main app | Also in |
+| --- | --- | --- |
+| WiZ bulbs | Homebridge | Home Assistant |
+| Elgato Key Lights | Homebridge | Home Assistant |
+| Xiaomi Yeelight lamps | Homebridge | Home Assistant |
+| Google speakers | Home Assistant | — |
+| Android TV | Home Assistant | — |
+| Weather | Home Assistant | — |
+| Apple TV | Apple Home | — |
+
 ## Names on the home network
 
 - `https://homeassistant.home.mrugesh.net` opens Home Assistant, and `https://homebridge.home.mrugesh.net` opens Homebridge.
@@ -31,80 +45,7 @@ Run from `ansible/`, where [strict SSH](../runbooks/bootstrap.md#strict-ansible-
 
 ### Homebridge
 
-> [!WARNING]
-> A play with the `homebridge` tag can restart or replace Homebridge. A play with `homebridge_render_only=true` does neither.
-
-A new `homebridge_version` in the repository takes effect at the next `site.yml` or `apps.yml` run, which replaces the container. Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) first.
-
-Save changes in the Homebridge UI. A normal deploy preserves `config.json`, including a restored copy. Only a missing file is seeded from `roles/apps/homebridge/templates/config.json.j2`, host variables and [Homebridge secrets](../reference/secrets.md#homebridge-secrets).
-
-To deploy Homebridge:
-
-1. Do a dry run, and read each change.
-
-   **Not run**
-
-   ```sh
-   ansible-playbook playbooks/apps.yml -l home --tags homebridge --check --diff
-   ```
-
-2. Deploy.
-
-   **Not run**
-
-   ```sh
-   ansible-playbook playbooks/apps.yml -l home --tags homebridge
-   ```
-
-Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) after UI changes and before replacing the config. Keep the age key in the private password manager. A template is not a backup of plugins, pairings or UI settings. Keep config and candidate files out of logs and Git.
-
-To compare without restarting Homebridge, render a root-only candidate and compare bytes without printing values. `cmp` exits 0 for identical files, 1 for differences and otherwise indicates an error.
-
-1. Render the candidate. A dry run writes no file, so this step has none.
-
-   **Not run**
-
-   ```sh
-   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_render_only=true
-   ```
-
-2. Compare the two files.
-
-   **Not run**
-
-   ```sh
-   ssh -S none -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \
-     'sudo cmp -s ~/homebridge/homebridge/config.json ~/homebridge/homebridge/config.json.candidate'
-   ```
-
-3. After you check the result, remove the candidate.
-
-   **Not run**
-
-   ```sh
-   ssh -S none -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \
-     'sudo rm -f ~/homebridge/homebridge/config.json.candidate'
-   ```
-
-If the files differ, prefer selective UI edits. To **replace the entire file**, first reconcile UI changes and verify the bridge IDs and PIN privately. This renders again from current inputs, not from the candidate, and can restart Homebridge. Never set the replacement flag in inventory.
-
-1. Do a dry run.
-
-   **Not run**
-
-   ```sh
-   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_replace_config=true --check --diff
-   ```
-
-   This dry run shows only that the file changes, not what changes, because the role hides the values. To check the content, render and compare the candidate, as above.
-
-2. Replace the file.
-
-   **Not run**
-
-   ```sh
-   ansible-playbook playbooks/apps.yml -l home --tags homebridge -e homebridge_replace_config=true
-   ```
+Use the [Homebridge runbook](../runbooks/homebridge.md) to deploy, add a device or a plugin, check, repair, undo and restore.
 
 ### Home Assistant
 

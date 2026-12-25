@@ -1,6 +1,18 @@
 # Home Assistant
 
-This page gives the naming rules, the data tools and the values to keep out of Git. For deployment, see the [site guide](../sites/arpigesh.md#home-assistant).
+This page gives the role of Home Assistant, the naming rules, the data tools and the values to keep out of Git. For deployment, see the [site guide](../sites/arpigesh.md#home-assistant).
+
+## What Home Assistant is for
+
+Homebridge is the main way to add and control devices, and Apple Home holds the scenes and automations. Home Assistant is second. Use it for three things:
+
+1. A dashboard with history.
+2. Devices that Homebridge has no good way to add.
+3. A second way to switch a light when Homebridge is down.
+
+Do not make automations in Home Assistant. Do not add its HomeKit Bridge, because a light then appears twice in Apple Home.
+
+For a new device, look for a maintained [Homebridge plugin](../runbooks/homebridge.md#add-a-plugin) first. Use Home Assistant only if there is none. The [site guide](../sites/arpigesh.md#main-app-for-each-device) gives the main app of each kind of device.
 
 ## Naming rules
 
