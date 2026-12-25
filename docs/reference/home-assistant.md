@@ -1,6 +1,6 @@
 # Home Assistant
 
-Use these naming rules when renaming devices with `hass-cli`. For deployment, see the [site guide](../sites/arpigesh.md#home-assistant).
+This page gives the naming rules, the data tools and the values to keep out of Git. For deployment, see the [site guide](../sites/arpigesh.md#home-assistant).
 
 ## Naming rules
 
@@ -56,6 +56,9 @@ SSH streams the config directly into age. Verification decrypts in memory and ch
 These on-demand copies contain credentials and are not an atomic backup of both apps. They exclude recorder history, logs, old backups and installed plugins; they do not cover Apple Home automations. For a rebuild, take [full stopped-app backups](../runbooks/bootstrap.md#back-up-each-enabled-app).
 
 ### Restore a snapshot
+
+> [!CAUTION]
+> This restore replaces the data of both apps. Homebridge is stopped during the restore, and the apps deploy at the end can restart or replace it.
 
 Verify the archive with `scripts/home-snapshot verify "${file:?}"`. Keep both services stopped and confirm their mount paths. Set `PI_HOST` to the SSH user and independently verified replacement LAN address, `OP_ACCOUNT` to the approved account and `AGE_KEY_REF` to the original identity's secret reference. Stream to a fresh staging directory on the replacement, not to either live mount:
 

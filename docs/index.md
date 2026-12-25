@@ -1,5 +1,7 @@
 # Homelab documentation
 
+This page links to each page of the homelab documentation.
+
 - [Site guide](sites/arpigesh.md) · [Architecture](architecture.md) · [How to change the homelab](reference/changes.md) · [Writing rules](GUIDELINES.md)
 
 ## Runbooks

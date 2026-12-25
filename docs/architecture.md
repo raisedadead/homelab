@@ -1,5 +1,7 @@
 # Architecture
 
+This page shows how the parts of the homelab fit.
+
 ## Service access at home
 
 Debian runs host functions such as Wi-Fi, SSH and time sync. Stay with Docker Compose, not Kubernetes. Discovery and HomeKit pairing stay on the LAN, outside any web proxy.
@@ -22,14 +24,10 @@ The Pi is not a DNS server for the home. The direct ports stay open at home. See
 
 ## Restore order
 
-```mermaid
-flowchart LR
-    accTitle: Pi rebuild and restore order
-    accDescr: Verify backups before rebuilding the Pi. Restore all app data before starting services, then verify data and pairings.
-    backup["Verify full app backups"] --> host["Rebuild the Pi"]
-    host --> mounts["Restore app mounts"]
-    mounts --> start["Start the apps"]
-    start --> verify["Verify data and pairings"]
-```
+1. Verify the full app backups.
+2. Rebuild the Pi.
+3. Restore the app mounts.
+4. Start the apps.
+5. Verify the data and pairings.
 
 Git owns provisioning, not the running app data. Follow the [rebuild runbook](runbooks/bootstrap.md#rebuild-an-existing-host) for a full restore; [encrypted snapshots](reference/home-assistant.md#encrypted-snapshots) are for configuration recovery.

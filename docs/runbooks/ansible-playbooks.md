@@ -1,18 +1,50 @@
-# Ansible Playbooks
+# Ansible playbooks
+
+This page covers how to set up Ansible and run the playbooks.
+
+**[Set up](#set-up)** · **[Playbooks](#playbooks)** · **[Usage](#usage)** · **[Check](#check)** · **[Repair](#repair)** · **[Undo](#undo)**
 
 See [Architecture](../architecture.md) for topology and the [site guide](../sites/arpigesh.md) for service operations.
 
-## Setup
+## Before you start
 
-```bash
-cd ansible
-uv sync --locked
-uv run ansible-galaxy install -r requirements.yml --force -p .ansible/roles
-uv run ansible-galaxy collection install -r requirements.yml --force -p .ansible/collections
-direnv allow
-```
+- [ ] `uv` and `direnv` are installed.
+- [ ] `OP_ACCOUNT` is set in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets).
+- [ ] 1Password is unlocked.
 
-`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv adds `.venv/bin` to `PATH`, sets `ANSIBLE_INVENTORY` and loads the Homebridge environment from 1Password. Set `OP_ACCOUNT` in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets).
+## Set up
+
+1. Go to the Ansible folder.
+
+   ```bash
+   cd ansible
+   ```
+
+2. Install the locked Python packages.
+
+   ```bash
+   uv sync --locked
+   ```
+
+3. Install the roles.
+
+   ```bash
+   uv run ansible-galaxy install -r requirements.yml --force -p .ansible/roles
+   ```
+
+4. Install the collections.
+
+   ```bash
+   uv run ansible-galaxy collection install -r requirements.yml --force -p .ansible/collections
+   ```
+
+5. Allow direnv.
+
+   ```bash
+   direnv allow
+   ```
+
+`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv adds `.venv/bin` to `PATH`, sets `ANSIBLE_INVENTORY` and loads the Homebridge environment from 1Password.
 
 ## Playbooks
 
@@ -37,15 +69,57 @@ direnv allow
 
 ## Usage
 
-Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#strict-ansible-ssh). Set `INVENTORY` to the intended inventory path and `TARGET` to one inventory host. Preview the selection before maintenance:
-
-```bash
-ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}" --list-hosts
-```
+Run from `ansible/`, where `ansible.cfg` enforces [strict SSH](bootstrap.md#strict-ansible-ssh).
 
 Without a limit, maintenance targets the entire inventory. Updates and reboots default to one host at a time, not one host total. Use `ansible-playbook -l` for single-host maintenance.
 
 For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `bootstrap.yml` alone. It covers SSH verification, LAN targeting, sudo, enrollment and recovery.
+
+> [!WARNING]
+> The update can restart Docker, and Homebridge with it. The reboot restarts Homebridge, and a shutdown stops it.
+
+1. Set `INVENTORY` to the intended inventory path and `TARGET` to one inventory host.
+2. Preview the selection.
+
+   ```bash
+   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}" --list-hosts
+   ```
+
+3. To upgrade the packages, run the update.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/update.yml -l "${TARGET:?}"
+   ```
+
+4. To reboot, run the reboot.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/reboot.yml -l "${TARGET:?}"
+   ```
+
+## Check
+
+1. Read the system status.
+
+   **Not run**
+
+   ```bash
+   ansible-playbook -i "${INVENTORY:?}" playbooks/maintenance/check.yml -l "${TARGET:?}"
+   ```
+
+   **You see:** disk, memory, containers and the Tailscale state. The play does not fail when a container or Tailscale is down, so read the output.
+
+## Repair
+
+The playbooks have no repair steps of their own; for SSH and enrollment faults, see the [bootstrap repair table](bootstrap.md#repair).
+
+## Undo
+
+For a change in the repository, [revert it on `main` and run the play again](../reference/changes.md#undo); this page gives no undo for a package upgrade or a reboot.
 
 ## Tailscale enrollment
 

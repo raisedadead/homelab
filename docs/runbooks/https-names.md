@@ -11,7 +11,7 @@ Traefik runs on the Pi with host networking, and its files are in `/opt/traefik`
 - [ ] You are on the home network.
 - [ ] `ssh mrugesh@home.mrugesh.net` connects to the Pi.
 - [ ] Your checkout is on `main` and is up to date.
-- [ ] [Ansible setup](ansible-playbooks.md#setup) is complete, and 1Password is unlocked.
+- [ ] [Ansible setup](ansible-playbooks.md#set-up) is complete, and 1Password is unlocked.
 - [ ] The DNS records `home.mrugesh.net` and `*.home.mrugesh.net` are [applied](opentofu.md).
 - [ ] The `bootstrap` stack made the [DNS token of the proxy](../reference/secrets.md#proxy-dns-token).
 - [ ] If Home Assistant runs, its [proxy settings](../sites/arpigesh.md#home-assistant-proxy-settings) are confirmed. Without them, the play fails.
@@ -215,7 +215,7 @@ Home Assistant blocks an address after 5 wrong passwords. The block does not exp
    ssh mrugesh@home.mrugesh.net 'sudo cat ~/homeassistant/ip_bans.yaml'
    ```
 
-2. Remove the entry of the device, then save the file.
+2. Open the file. Remove the entry of the device. Save the file.
 
    **Not run**
 
@@ -238,7 +238,7 @@ Use these steps when the DNS token of the proxy leaks or stops to work.
 > [!CAUTION]
 > The apply deletes the old token. You cannot get it back.
 
-1. From `terraform/bootstrap` on `main`, [load the stack](opentofu.md#preconditions), then replace the token.
+1. From `terraform/bootstrap` on `main`, [load the stack](opentofu.md#before-you-start), then replace the token.
 
    **Not run**
 
@@ -295,7 +295,13 @@ Use these steps when the private key of the certificate leaks, or to test the DN
    ssh mrugesh@home.mrugesh.net 'sudo rm /opt/traefik/acme/acme-production.json.old'
    ```
 
-If no certificate arrives, [read the log](#proxy-log). To go back, stop the proxy, give the old file its first name and start the proxy.
+If no certificate arrives, [read the log](#proxy-log).
+
+To go back:
+
+1. Stop the proxy.
+2. Give the old file its first name.
+3. Start the proxy.
 
 ## Undo
 

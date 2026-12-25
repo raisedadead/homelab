@@ -1,5 +1,7 @@
 # Site operations
 
+This page shows the live state of the site and how to operate it.
+
 ## Current state
 
 The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It uses Wi-Fi at `192.168.1.200`. Before you use Ethernet, reserve this address for the Ethernet card on the router.
@@ -28,6 +30,9 @@ To deploy, check or repair the names, use the [HTTPS names runbook](../runbooks/
 Run from `ansible/`, where [strict SSH](../runbooks/bootstrap.md#strict-ansible-ssh) applies. Verify the [direct LAN SSH destination](../runbooks/bootstrap.md#2-first-contact-over-the-lan). Set `INVENTORY` to the private inventory path, `LAB_HOST` to its single target, `LAB_USER` to the SSH user and `LAN_ADDRESS` to the verified Pi address for the direct `ssh` commands, not a tailnet alias. On a new or rebuilt host, also add `-e "ansible_host=${LAN_ADDRESS:?}"` to the plays.
 
 ### Homebridge
+
+> [!WARNING]
+> A play with the `homebridge` tag can restart or replace Homebridge. A play with `homebridge_render_only=true` does neither.
 
 A new `homebridge_version` in the repository takes effect at the next `site.yml` or `apps.yml` run, which replaces the container. Take an [encrypted snapshot](../reference/home-assistant.md#encrypted-snapshots) first.
 
@@ -78,6 +83,8 @@ Apply only after reconciling the HTTP settings and approving the diff:
 ansible-playbook playbooks/apps.yml -i "${INVENTORY:?}" -l "${LAB_HOST:?}" --tags homeassistant
 ```
 
+**You see:** `unreachable=0` and `failed=0` in the play recap.
+
 Verify direct LAN HTTP. Roll back to the saved working config and UI settings if it fails.
 
 ### Home Assistant proxy settings
@@ -99,4 +106,4 @@ In **Settings > System > Network**:
 
 ## Rebuild
 
-Follow [Rebuild an existing host](../runbooks/bootstrap.md#rebuild-an-existing-host). Do not erase the boot drive until every enabled app has a verified, recoverable backup and a known restore destination. Verify the LAN SSH host key, restore the full mounts after provisioning and before starting the apps, then verify integrations, history and existing pairings. On cloud-init hosts use the hostname role, not a standalone `/etc/hosts` edit; it also writes `99-fqdn.cfg` when the cloud-init config directory exists.
+Follow [Rebuild an existing host](../runbooks/bootstrap.md#rebuild-an-existing-host). Do not erase the boot drive until every enabled app has a verified, recoverable backup and a known restore destination.

@@ -17,7 +17,7 @@ Run Gitleaks with `--redact` and review the diff by hand. `.gitleaks.toml` canno
 
 ### OpenTofu
 
-- Review `terraform/.envrc`, `terraform/backend.refs` and `terraform/<stack>/op.refs` before entering a stack folder after a pull. See the [OpenTofu runbook](../runbooks/opentofu.md#preconditions).
+- Review `terraform/.envrc`, `terraform/backend.refs` and `terraform/<stack>/op.refs` before entering a stack folder after a pull. See the [OpenTofu runbook](../runbooks/opentofu.md#before-you-start).
 - Refs files contain 1Password references, not secret values. Each stack's `.envrc` runs `op inject` through direnv. `OP_ACCOUNT` selects the account for injection and the `bootstrap` stack's `onepassword` provider.
 - Supply the Cloudflare root token, account and zone IDs, state passphrase and Tailscale OAuth credentials and DNS inputs privately. `bootstrap` creates the R2 state and backup credentials, the scoped DNS token and the [DNS token of the proxy](#proxy-dns-token).
 - Use the root token only for `bootstrap`. Create it in the Cloudflare dashboard: `cf` OAuth cannot grant Account API Tokens Write. Grant Account API Tokens and Workers R2 Storage read/edit on the target account, and DNS read/edit and Zone read only on the target zone.
@@ -47,12 +47,16 @@ Generate a one-time, pre-approved key with the site's configured tags in the [Ta
 From `ansible/`, set `TAILSCALE_AUTH_KEY_REF` to the private 1Password reference and `INVENTORY_HOST` to the target inventory name. Approve each read. These checks verify the prefix, not whether the key is unused or unexpired.
 
 ```bash
-# Expect 1
 op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^tskey-auth-'
+```
 
-# Expect "msg": true
+**You see:** `1`.
+
+```bash
 ansible localhost -m ansible.builtin.debug -e "target=${INVENTORY_HOST:?}" -a "msg={{ hostvars[target].tailscale_auth_key is match('tskey-auth-') }}"
 ```
+
+**You see:** `"msg": true`.
 
 ### Run the services play
 

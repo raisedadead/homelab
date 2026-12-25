@@ -1,6 +1,6 @@
 # Cloudflare
 
-Use the [OpenTofu runbook](../runbooks/opentofu.md) to change the zone, DNS records or R2 configuration.
+This page gives the zone, stacks, tokens and backup bucket. Use the [OpenTofu runbook](../runbooks/opentofu.md) to change the zone, DNS records or R2 configuration.
 
 ## Zone
 
@@ -8,7 +8,7 @@ Use the account and zone IDs from the private operator configuration. Check the 
 
 ## DNS records
 
-Read the plan, and stop on a deletion that you do not expect. Review each record's name, type, content, proxy setting and TTL. A DNS-only record publishes the target address, even if it is private. DNS alone does not open a route or port, or prove a service is up.
+[Read the plan before you apply](../runbooks/opentofu.md#plan-and-apply-a-stack). Review each record's name, type, content, proxy setting and TTL. A DNS-only record publishes the target address, even if it is private. DNS alone does not open a route or port, or prove a service is up.
 
 ## Stacks
 
