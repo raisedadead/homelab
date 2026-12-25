@@ -9,7 +9,7 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It u
 | Service | State |
 | --- | --- |
 | Home Assistant | 2026.12.2, at `https://homeassistant.home.mrugesh.net` and HTTP port `8123`. |
-| Homebridge | 2.5.1, image `2026-12-11`, at `https://homebridge.home.mrugesh.net`. HTTPS port `8581` presents a self-signed certificate. |
+| Homebridge | 2.6.0, image `2026-12-22`, at `https://homebridge.home.mrugesh.net`. HTTPS port `8581` presents a self-signed certificate. |
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
 | Landing page | Caddy 2.11.9, at `https://home.mrugesh.net`. |
 
