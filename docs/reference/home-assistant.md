@@ -30,7 +30,7 @@ Home Assistant does not apply rule 3 itself. When the device name has the room a
 
 ## Change a name with hass-cli
 
-Set `HASS_TOKEN_REF` to the 1Password reference from your private operator configuration. Replace `<server URL>` with the server URL. `op run` supplies the resolved `HASS_TOKEN` to `hass-cli`.
+Set `OP_ACCOUNT` to the 1Password account, and `HASS_TOKEN_REF` to the 1Password reference from your private operator configuration. Replace `<server URL>` with the server URL. `op run` supplies the resolved `HASS_TOKEN` to `hass-cli`.
 
 **Not run**
 

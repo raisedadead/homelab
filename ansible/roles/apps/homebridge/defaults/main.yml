@@ -16,10 +16,10 @@ homebridge_timezone: >-
 homebridge_port: 8581
 homebridge_render_only: false
 homebridge_replace_config: false
-homebridge_pin: "{{ lookup('ansible.builtin.env', 'HOMEBRIDGE_PIN', default=undef()) }}"
+homebridge_pin: ""
 homebridge_xiaomi_devices: []
-homebridge_env_names:
-  - HOMEBRIDGE_PIN
+homebridge_secret_names: []
+homebridge_secrets: {}
 
 # Logging
 homebridge_log_max_size: "10mb"

@@ -279,7 +279,7 @@ This rehearsal verifies provisioning, not real app recovery. It uses an OrbStack
           port: 51903
     ```
 
-direnv still loads the site environment in `ansible/`. The `-i` replaces the site inventory, and `homebridge_pin` replaces the live PIN. The two `ssh_` settings keep the `root` login open after the bootstrap play. The role builds paths from `ansible_user`, so set the two folders.
+The `-i` replaces the site inventory, so the plays read no secret of the site. The two `ssh_` settings keep the `root` login open after the bootstrap play. The role builds paths from `ansible_user`, so set the two folders.
 
 #### Run the plays
 

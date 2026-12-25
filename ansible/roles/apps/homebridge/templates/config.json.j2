@@ -50,7 +50,7 @@
                 {
                     "name": {{ device.name | to_json }},
                     "ip": {{ device.ip | to_json }},
-                    "token": {{ lookup('ansible.builtin.env', device.token_env, default=undef()) | to_json }},
+                    "token": {{ device.token | to_json }},
                     "model": {{ device.model | to_json }}
                 }{{ "," if not loop.last else "" }}
 {% endfor %}

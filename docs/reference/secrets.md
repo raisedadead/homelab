@@ -32,9 +32,11 @@ The `services/traefik` role uses `traefik_cloudflare_dns_token` to get and renew
 
 ### Homebridge secrets
 
-Run the play from `ansible/`. Its `.envrc` loads `OP_ACCOUNT` from the root `.envrc` and uses `op run --environment` with the configured 1Password Environment ID, not its name. Keep pairing PINs, device tokens and bridge IDs private.
+The values are in one 1Password Environment. The inventory's `pipe` lookup calls `op run --environment` with the Environment ID, not its name. The role reads the values once, and only when it makes the config, renders a candidate or replaces the config. A normal deploy reads no secret and keeps the changes of the web page. Keep pairing PINs, device tokens and bridge IDs private.
 
-To change a value, open **Developer > View Environments** in 1Password, edit the configured Environment, then run `direnv reload` in `ansible/`. To reconcile the live config, see [Change the config from Git](../runbooks/homebridge.md#change-the-config-from-git). The role reads environment values when seeding, rendering a candidate or explicitly replacing the config. Normal runs preserve UI edits and do not rotate credentials.
+`homebridge_secret_names` lists the names that the site needs. If a value is missing, the play stops and shows the name, not the value.
+
+To change a value, open **Developer > View Environments** in 1Password and edit the Environment. Then [change the config from Git](../runbooks/homebridge.md#change-the-config-from-git).
 
 ## Workflow
 
@@ -47,7 +49,7 @@ Generate a one-time, pre-approved key with the site's configured tags in the [Ta
 From `ansible/`, set `TAILSCALE_AUTH_KEY_REF` to the private 1Password reference. Approve each read. These checks verify the prefix, not whether the key is unused or unexpired.
 
 ```bash
-op read --account "${OP_ACCOUNT:?}" "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^tskey-auth-'
+op read --account my.1password.com "${TAILSCALE_AUTH_KEY_REF:?}" | grep -c '^tskey-auth-'
 ```
 
 **You see:** `1`.

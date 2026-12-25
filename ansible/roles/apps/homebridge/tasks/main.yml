@@ -68,12 +68,8 @@
     homebridge_render_only | bool or
     homebridge_replace_config | bool
   block:
-    - name: Check the Homebridge secrets from op run
-      ansible.builtin.assert:
-        that: lookup('ansible.builtin.env', item) | length > 0
-        fail_msg: "{{ item }} is not set: run the play from ansible/ with direnv allowed"
-        quiet: true
-      loop: "{{ homebridge_env_names }}"
+    - name: Read the Homebridge secrets
+      ansible.builtin.import_tasks: secrets.yml
 
     - name: Render Homebridge config.json
       ansible.builtin.template:

@@ -216,6 +216,8 @@ A healthy container shows only that the web page works. The deploy also checks t
 | You see | Do this |
 | --- | --- |
 | `Not in homebridge_plugins: <name>` | [Add the plugin](#add-a-plugin) to Git, or [remove it](#remove-a-plugin). |
+| The deploy fails at `Read the Homebridge secrets once for this host` | Unlock 1Password, run the play again, and approve the request. |
+| `No value for <name>` | Add the value in 1Password. See [Homebridge secrets](../reference/secrets.md#homebridge-secrets). |
 | The deploy fails at `Install the pinned plugins` | Check that the version exists with `npm view <name> version`. Correct it on `main`, then deploy before the next restart time. |
 | The deploy stopped after the install | Deploy again before the next restart time. The file `plugin-restart-pending` makes the deploy restart Homebridge. |
 | The deploy fails at `Wait for a healthy Homebridge` | Read the [log](#read-the-log). |

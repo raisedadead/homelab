@@ -9,8 +9,7 @@ See [Architecture](../architecture.md) for topology and the [site guide](../site
 ## Before you start
 
 - [ ] `uv` and `direnv` are installed.
-- [ ] `OP_ACCOUNT` is set in the root `.envrc`; see [Secrets Management](../reference/secrets.md#homebridge-secrets). Git does not track that file, so a new worktree does not have it.
-- [ ] 1Password is unlocked.
+- [ ] 1Password is unlocked. A play asks it only for a [secret that it needs](../reference/secrets.md#secrets).
 
 ## Set up
 
@@ -46,7 +45,7 @@ Do these steps once in each checkout. A new worktree needs them again, also `dir
    direnv allow
    ```
 
-`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv puts `ansible-playbook` on `PATH`, sets `ANSIBLE_INVENTORY` to the site inventory and loads the Homebridge environment from 1Password.
+`uv sync --locked` installs the versions in `uv.lock`, and fails if the lock does not match `pyproject.toml`. After a change to `pyproject.toml`, run `uv lock` in `ansible/` and commit `uv.lock`. direnv puts `ansible-playbook` on `PATH` and sets `ANSIBLE_INVENTORY` to the site inventory. It loads no secret.
 
 ## Playbooks
 
