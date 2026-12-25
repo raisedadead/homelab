@@ -29,8 +29,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 1. Read the Tailscale address of the Pi.
 
-   **Not run**
-
    ```bash
    tailscale ip -4 home
    ```
@@ -40,8 +38,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 ### Deploy the Pi
 
 3. From `ansible/`, do a dry run.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/services.yml -l home --tags tailscale,dnsmasq --check --diff
@@ -54,8 +50,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 4. Deploy. After this step, the Pi does not use tailnet DNS. This changes [the DNS of an exit node on the Pi](../reference/tailscale.md#dns).
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/services.yml -l home --tags tailscale,dnsmasq
    ```
@@ -66,8 +60,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 5. Do a dry run of the reboot. It reboots nothing. The reboot is necessary because a container keeps the old DNS server until it starts again.
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/maintenance/reboot.yml -l home --check --diff
    ```
@@ -77,15 +69,11 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 6. Reboot the Pi.
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/maintenance/reboot.yml -l home
    ```
 
 7. Run the deploy again. The checks of the role now run after the reboot.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/services.yml -l home --tags tailscale,dnsmasq
@@ -95,8 +83,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 8. Ask dnsmasq for a name over Tailscale.
 
-   **Not run**
-
    ```bash
    dig +short @"$(tailscale ip -4 home)" homeassistant.home.mrugesh.net
    ```
@@ -104,8 +90,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
    **You see:** the address from step 1.
 
 9. Ask the home address of the Pi. It must give no answer.
-
-   **Not run**
 
    ```bash
    dig +time=2 +tries=1 @192.168.1.200 home.mrugesh.net
@@ -134,8 +118,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
     ```
 
 13. Read the plan.
-
-    **Not run**
 
     ```bash
     tofu plan
@@ -167,15 +149,11 @@ Do the steps in this order. No other device asks the Pi for the names before ste
 
 1. On the Mac, with Tailscale on, read the Tailscale address of the Pi.
 
-   **Not run**
-
    ```bash
    tailscale ip -4 home
    ```
 
 2. Look up a name.
-
-   **Not run**
 
    ```bash
    dscacheutil -q host -a name homeassistant.home.mrugesh.net
@@ -184,8 +162,6 @@ Do the steps in this order. No other device asks the Pi for the names before ste
    **You see:** `ip_address:` with the address from step 1.
 
 3. Open a page.
-
-   **Not run**
 
    ```bash
    curl -sS -o /dev/null -w '%{http_code}\n' https://homeassistant.home.mrugesh.net/
@@ -214,8 +190,6 @@ A device that the [access rules](../reference/tailscale.md#access-rules) keep aw
 
 1. Check the service. Replace `<SSH user>`.
 
-   **Not run**
-
    ```bash
    ssh "<SSH user>@192.168.1.200" 'systemctl is-active dnsmasq'
    ```
@@ -223,8 +197,6 @@ A device that the [access rules](../reference/tailscale.md#access-rules) keep aw
    **You see:** `active`.
 
 2. From `ansible/`, do a dry run.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/services.yml -l home --tags dnsmasq --check --diff
@@ -239,7 +211,7 @@ A device that the [access rules](../reference/tailscale.md#access-rules) keep aw
    ```
 
    **You see:** `failed=0`.\
-   **If not:** stop dnsmasq with step 4 of [Undo](#undo), and remove any other file from `/etc/dnsmasq.d`. Then do this step again.
+   **If not:** stop dnsmasq with step 4 of [Undo](#undo), and remove each file except `home-names.conf` from `/etc/dnsmasq.d`. Then do this step again.
 
 ### DNS rule
 
@@ -257,8 +229,6 @@ A device that the [access rules](../reference/tailscale.md#access-rules) keep aw
 ### New address
 
 1. From `ansible/`, do a dry run.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/services.yml -l home --tags dnsmasq --check --diff

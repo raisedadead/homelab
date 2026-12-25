@@ -12,6 +12,7 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It u
 | Homebridge | 2.6.0, image `2026-12-22`, at `https://homebridge.home.mrugesh.net`. HTTPS port `8581` presents a self-signed certificate. |
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
 | Landing page | Caddy 2.11.9, at `https://home.mrugesh.net`. |
+| DNS for [away access](../runbooks/away-access.md) | dnsmasq, on Tailscale only. |
 
 Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses. The default Docker bridge is off. Give each container `network_mode: host`.
 
@@ -31,12 +32,13 @@ Each kind of device has one main app. Add, name and automate the device there. F
 | Weather | Home Assistant | — |
 | Apple TV | Apple Home | — |
 
-## Names on the home network
+## Names at home and over Tailscale
 
 - `https://homeassistant.home.mrugesh.net` opens Home Assistant, and `https://homebridge.home.mrugesh.net` opens Homebridge.
 - The bare name `https://home.mrugesh.net` opens the [landing page](../runbooks/landing-page.md).
 - HTTP goes to HTTPS, and an unknown name gives `404`.
-- Public DNS and the router answer the names with the home address of the Pi. The records are not proxied.
+- With Tailscale off, public DNS and the router answer the names with the home address of the Pi. The records are not proxied.
+- With Tailscale on, the names also open away from home, through [away access](../runbooks/away-access.md).
 - Ports `8123` and `8581` stay open at home, as the way in when the proxy is down.
 
 To deploy, check or repair the names, use the [HTTPS names runbook](../runbooks/https-names.md).
