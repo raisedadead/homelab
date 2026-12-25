@@ -3,6 +3,9 @@
 # Network
 ansible_host: home.mrugesh.net
 
+docker_daemon_options:
+  bridge: none
+
 # Tailscale
 tailscale_hostname: home
 tailscale_auth_key: "{{ lookup('ansible.builtin.pipe', 'op read --account my.1password.com op://1P-CLI-AND-API/Tailscale-Homelab-Auth-Key/credential') }}"

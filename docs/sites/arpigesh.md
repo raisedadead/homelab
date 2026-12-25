@@ -13,7 +13,9 @@ The Raspberry Pi 5 runs 64-bit Debian 13 from an ext4 NVMe root filesystem. It u
 | HTTPS proxy | Traefik 3.8.3 with one Let's Encrypt certificate. |
 | Landing page | Caddy 2.11.9, at `https://home.mrugesh.net`. |
 
-Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses.
+Home Assistant and Homebridge use Compose host networking and persistent bind mounts. Their backend ports bind on all addresses. The default Docker bridge is off. Give each container `network_mode: host`.
+
+The WiZ bulbs send their changes to UDP port `38900`, and Home Assistant listens there. The WiZ plugin of Homebridge asks the bulbs instead, and uses port `38901`.
 
 ## Main app for each device
 
