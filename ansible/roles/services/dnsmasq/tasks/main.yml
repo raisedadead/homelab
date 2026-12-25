@@ -63,7 +63,7 @@
   block:
     - name: Read the Tailscale addresses
       ansible.builtin.command:
-        cmd: tailscale ip
+        cmd: ip -j addr show dev tailscale0
       register: dnsmasq_tailnet_addresses
       changed_when: false
 
@@ -90,9 +90,9 @@
           {{ dnsmasq_listeners.stdout_lines
              | map('split') | map(attribute='4')
              | map('regex_replace', ':53$', '')
-             | reject('search', '%tailscale0$')
+             | map('regex_replace', '%tailscale0$', '')
              | map('regex_replace', '^\[(.*)\]$', '\1')
-             | difference(dnsmasq_tailnet_addresses.stdout_lines) }}
+             | difference((dnsmasq_tailnet_addresses.stdout | from_json)[0].addr_info | map(attribute='local')) }}
 
     - name: Ask for the home names
       ansible.builtin.command:
