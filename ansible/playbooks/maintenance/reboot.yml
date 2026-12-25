@@ -1,8 +1,5 @@
 ---
 # Reboot/Shutdown playbook
-# Usage:
-#   Reboot: ansible-playbook playbooks/maintenance/reboot.yml -i inventories/<site>/hosts.yml
-#   Shutdown: ansible-playbook playbooks/maintenance/reboot.yml -i inventories/<site>/hosts.yml -e shutdown=true
 
 - name: Reboot or shutdown hosts
   hosts: all

@@ -1,6 +1,5 @@
 ---
 # Services playbook - Infrastructure services deployment
-# Usage: ansible-playbook playbooks/services.yml -i inventories/<site>/hosts.yml
 #
 # Tags:
 #   - docker: Docker CE installation

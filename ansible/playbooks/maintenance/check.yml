@@ -1,6 +1,5 @@
 ---
 # Check playbook - System status check
-# Usage: ansible-playbook playbooks/maintenance/check.yml -i inventories/<site>/hosts.yml
 
 - name: Check system status
   hosts: all

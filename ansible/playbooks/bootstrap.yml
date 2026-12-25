@@ -1,6 +1,5 @@
 ---
 # Bootstrap playbook - Initial host setup
-# Usage: ansible-playbook playbooks/bootstrap.yml -i inventories/<site>/hosts.yml -l <host>
 #
 # Tags:
 #   - user: User account and SSH keys

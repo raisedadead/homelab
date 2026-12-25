@@ -1,6 +1,5 @@
 ---
 # Apps playbook - Container application deployment
-# Usage: ansible-playbook playbooks/apps.yml -i inventories/<site>/hosts.yml
 #
 # Tags:
 #   - homeassistant: Home Assistant

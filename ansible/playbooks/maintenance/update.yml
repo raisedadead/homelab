@@ -1,6 +1,5 @@
 ---
 # Update playbook - System package updates
-# Usage: ansible-playbook playbooks/maintenance/update.yml -i inventories/<site>/hosts.yml
 
 - name: Update system packages
   hosts: all

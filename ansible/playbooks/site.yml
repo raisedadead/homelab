@@ -1,6 +1,5 @@
 ---
 # Site playbook - Full deployment (bootstrap + services + apps)
-# Usage: ansible-playbook playbooks/site.yml -i inventories/<site>/hosts.yml
 
 - name: Bootstrap hosts
   ansible.builtin.import_playbook: bootstrap.yml
