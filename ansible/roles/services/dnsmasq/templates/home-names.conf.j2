@@ -1,0 +1,7 @@
+interface=tailscale0
+except-interface=lo
+bind-dynamic
+no-resolv
+no-hosts
+address=/home.mrugesh.net/{{ dnsmasq_tailnet_ipv4.stdout }}
+local=/home.mrugesh.net/

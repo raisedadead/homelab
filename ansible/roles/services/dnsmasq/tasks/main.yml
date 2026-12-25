@@ -1,0 +1,147 @@
+---
+- name: Read the Tailscale address
+  ansible.builtin.command:
+    cmd: tailscale ip -4
+  register: dnsmasq_tailnet_ipv4
+  check_mode: false
+  changed_when: false
+
+- name: Stop without one Tailscale address
+  ansible.builtin.assert:
+    that:
+      - dnsmasq_tailnet_ipv4.stdout_lines | length == 1
+    fail_msg: "tailscale ip -4 did not give one address. Connect this host to the tailnet first."
+    quiet: true
+
+- name: Install the DNS tools
+  ansible.builtin.apt:
+    name:
+      - dnsmasq-base
+      - bind9-dnsutils
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure the dnsmasq configuration directory exists
+  ansible.builtin.file:
+    path: /etc/dnsmasq.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the home names configuration
+  ansible.builtin.template:
+    src: home-names.conf.j2
+    dest: /etc/dnsmasq.d/home-names.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: dnsmasq --test --conf-file=%s
+  notify: Restart dnsmasq
+
+- name: Install dnsmasq
+  ansible.builtin.apt:
+    name: dnsmasq
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  register: dnsmasq_package
+
+- name: Start dnsmasq at boot
+  ansible.builtin.systemd_service:
+    name: dnsmasq
+    enabled: true
+    state: started
+  when: not (ansible_check_mode and dnsmasq_package is changed)
+
+- name: Apply a changed configuration now
+  ansible.builtin.meta: flush_handlers
+
+- name: Check what dnsmasq answers
+  when: not ansible_check_mode
+  block:
+    - name: Read the Tailscale addresses
+      ansible.builtin.command:
+        cmd: tailscale ip
+      register: dnsmasq_tailnet_addresses
+      changed_when: false
+
+    - name: Read the DNS listeners
+      ansible.builtin.command:
+        cmd: ss -lntuH 'sport = :53'
+      register: dnsmasq_listeners
+      changed_when: false
+      until: dnsmasq_listeners.stdout_lines | length > 0
+      retries: 5
+      delay: 2
+      failed_when: false
+
+    - name: Listen on the Tailscale interface only
+      ansible.builtin.assert:
+        that:
+          - dnsmasq_listeners.rc == 0
+          - dnsmasq_listeners.stdout_lines | length > 0
+          - dnsmasq_outside | length == 0
+        fail_msg: "Port 53 has no listener, or one outside tailscale0: {{ dnsmasq_listeners.stdout_lines }}"
+        quiet: true
+      vars:
+        dnsmasq_outside: |-
+          {{ dnsmasq_listeners.stdout_lines
+             | map('split') | map(attribute='4')
+             | map('regex_replace', ':53$', '')
+             | reject('search', '%tailscale0$')
+             | map('regex_replace', '^\[(.*)\]$', '\1')
+             | difference(dnsmasq_tailnet_addresses.stdout_lines) }}
+
+    - name: Ask for the home names
+      ansible.builtin.command:
+        cmd: "dig +short @{{ dnsmasq_tailnet_ipv4.stdout }} {{ item }}"
+      loop:
+        - home.mrugesh.net
+        - homeassistant.home.mrugesh.net
+      register: dnsmasq_names
+      changed_when: false
+      until: dnsmasq_names.stdout == dnsmasq_tailnet_ipv4.stdout
+      retries: 5
+      delay: 2
+      failed_when: false
+
+    - name: Answer the home names with the Tailscale address
+      ansible.builtin.assert:
+        that:
+          - item.stdout == dnsmasq_tailnet_ipv4.stdout
+        fail_msg: "dnsmasq does not give the Tailscale address for {{ item.item }}"
+        quiet: true
+      loop: "{{ dnsmasq_names.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Ask for an ordinary name
+      ansible.builtin.command:
+        cmd: "dig @{{ dnsmasq_tailnet_ipv4.stdout }} example.com"
+      register: dnsmasq_ordinary
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse an ordinary name
+      ansible.builtin.assert:
+        that:
+          - "'status: REFUSED' in dnsmasq_ordinary.stdout"
+        fail_msg: "dnsmasq does not refuse example.com. Look for another file in /etc/dnsmasq.d."
+        quiet: true
+
+    - name: Read the answer that this host gets
+      ansible.builtin.command:
+        cmd: getent ahostsv4 home.mrugesh.net
+      register: dnsmasq_own_answer
+      changed_when: false
+      failed_when: false
+
+    - name: Keep this host on ordinary DNS
+      ansible.builtin.assert:
+        that:
+          - dnsmasq_own_answer.rc == 0
+          - dnsmasq_tailnet_ipv4.stdout not in dnsmasq_own_answer.stdout.split()
+        fail_msg: "This host does not resolve home.mrugesh.net to an ordinary address. Check tailscale_accept_dns."
+        quiet: true

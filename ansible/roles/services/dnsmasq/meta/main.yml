@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: mrugesh
+  description: Answer the home names with dnsmasq on the Tailscale interface
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+
+dependencies: []

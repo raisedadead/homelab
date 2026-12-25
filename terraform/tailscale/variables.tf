@@ -18,3 +18,8 @@ variable "split_dns_nameserver" {
   description = "Nameserver for the mrugesh.net split DNS (split_dns_nameserver in Homelab-Tailscale-OAuth)."
   type        = string
 }
+
+variable "home_dns_nameserver" {
+  description = "Nameserver for the home.mrugesh.net split DNS (home_dns_nameserver in Homelab-Tailscale-OAuth)."
+  type        = string
+}

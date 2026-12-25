@@ -9,6 +9,7 @@ tailscale_tags: "{{ default_tailscale_tags | default('tag:services') }}"
 tailscale_ssh: "{{ default_tailscale_ssh | default(true) }}"
 tailscale_exit_node: "{{ default_tailscale_exit_node | default(false) }}"
 tailscale_cert: false
+tailscale_accept_dns: true
 
 # Package management
 tailscale_package_state: present  # present, latest

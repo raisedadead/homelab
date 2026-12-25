@@ -17,6 +17,15 @@ resource "tailscale_dns_configuration" "this" {
     }
   }
 
+  split_dns {
+    domain = "home.mrugesh.net"
+
+    nameservers {
+      address            = var.home_dns_nameserver
+      use_with_exit_node = true
+    }
+  }
+
   lifecycle {
     prevent_destroy = true
   }

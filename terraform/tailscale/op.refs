@@ -4,3 +4,4 @@ TAILSCALE_OAUTH_CLIENT_SECRET=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/sa5ruc
 TF_VAR_state_passphrase=op://1P-CLI-AND-API/Homelab-Tofu-State-Passphrase/password
 TF_VAR_dns_nameserver=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/dns_nameserver
 TF_VAR_split_dns_nameserver=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/split_dns_nameserver
+TF_VAR_home_dns_nameserver=op://1P-CLI-AND-API/Homelab-Tailscale-OAuth/home_dns_nameserver
