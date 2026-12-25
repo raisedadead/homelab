@@ -10,7 +10,7 @@ This page tells you what updates by itself, and how to bring the rest of the Pi 
 | --- | --- |
 | Debian security fixes | The Pi installs them each day. It does not reboot by itself. |
 | Other packages | In the [monthly round](#monthly-round) |
-| Container images and Ansible packages | Renovate opens pull requests, and merges some of them. A merge is not a deploy. |
+| Container images, Homebridge plugins and Ansible packages | Renovate opens pull requests, and merges some of them. A merge is not a deploy. |
 
 The role `updates` sets the daily updates in [`bootstrap.yml`](../../ansible/playbooks/bootstrap.yml). A security fix for a library takes full effect after a reboot.
 
