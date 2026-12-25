@@ -2,6 +2,33 @@
 # Homebridge deployment tasks
 # NOTE: Designed to safely adopt existing containers without recreation
 
+- name: Stop on a plugin that Git does not list
+  when: not homebridge_render_only | bool
+  block:
+    - name: Check for the list of installed plugins
+      ansible.builtin.stat:
+        path: "{{ homebridge_config_dir }}/package.json"
+        get_checksum: false
+        get_mime: false
+      register: homebridge_package
+
+    - name: Read the list of installed plugins
+      when: homebridge_package.stat.exists
+      ansible.builtin.slurp:
+        src: "{{ homebridge_config_dir }}/package.json"
+      register: homebridge_package_content
+
+    - name: Require each installed plugin in homebridge_plugins
+      when: homebridge_package.stat.exists
+      vars:
+        homebridge_installed: "{{ (homebridge_package_content.content | b64decode | from_json).dependencies | default({}) }}"
+        homebridge_listed: "{{ homebridge_plugins.keys() | list + ['homebridge', 'homebridge-config-ui-x'] }}"
+        homebridge_unlisted: "{{ homebridge_installed.keys() | difference(homebridge_listed) }}"
+      ansible.builtin.assert:
+        that: homebridge_unlisted | length == 0
+        fail_msg: "Not in homebridge_plugins: {{ homebridge_unlisted | join(', ') }}. Add it in Git or remove it, then deploy again."
+        quiet: true
+
 - name: Check for an existing Homebridge config
   ansible.builtin.stat:
     path: "{{ homebridge_config_dir }}/config.json"
@@ -85,6 +112,13 @@
       homebridge_force_pull | bool)
       else 'never' }}
   register: homebridge_deploy
+
+- name: Restart for a changed config before the plugin step
+  ansible.builtin.meta: flush_handlers
+
+- name: Pin the Homebridge plugins
+  when: not homebridge_render_only | bool
+  ansible.builtin.import_tasks: plugins.yml
 
 - name: Display Homebridge status
   ansible.builtin.debug:

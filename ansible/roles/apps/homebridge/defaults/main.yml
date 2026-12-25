@@ -7,6 +7,10 @@ homebridge_container_name: homebridge
 homebridge_version: "2026-12-11"
 homebridge_image: "homebridge/homebridge:{{ homebridge_version }}"
 homebridge_force_pull: false
+homebridge_plugins:
+  homebridge-keylights: "1.3.3"
+  homebridge-wiz-lan: "3.4.3"
+  homebridge-xiaomi-home: "1.0.6"
 homebridge_timezone: >-
   {{ site_timezone | default('UTC') }}
 homebridge_port: 8581

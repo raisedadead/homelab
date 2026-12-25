@@ -30,6 +30,14 @@
     },
     {
       "matchPackageNames": [
+        "homebridge-keylights",
+        "homebridge-wiz-lan",
+        "homebridge-xiaomi-home"
+      ],
+      "automerge": false
+    },
+    {
+      "matchPackageNames": [
         "traefik"
       ],
       "automerge": false
@@ -53,6 +61,17 @@
       "depNameTemplate": "homebridge/homebridge",
       "datasourceTemplate": "docker",
       "versioningTemplate": "regex:^(?<major>\\d{4})-(?<minor>\\d{2})-(?<patch>\\d{2})$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/ansible/roles/apps/homebridge/defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>homebridge-[a-z-]+):\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
     },
     {
       "customType": "regex",

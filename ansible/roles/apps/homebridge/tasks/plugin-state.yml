@@ -1,0 +1,25 @@
+---
+- name: List the installed plugin versions
+  ansible.builtin.command: "docker exec {{ homebridge_container_name }} npm ls --prefix /homebridge --depth=0 --json"
+  register: homebridge_npm_ls
+  check_mode: false
+  changed_when: false
+  failed_when: homebridge_npm_ls.rc not in [0, 1] or homebridge_npm_ls.stdout | from_json is not mapping
+
+- name: Read the saved plugin ranges
+  ansible.builtin.slurp:
+    src: "{{ homebridge_config_dir }}/package.json"
+  register: homebridge_saved
+
+- name: Start an empty list of wrong plugins
+  ansible.builtin.set_fact:
+    homebridge_wrong: []
+
+- name: List each plugin that differs from its pin
+  vars:
+    homebridge_found: "{{ (homebridge_npm_ls.stdout | from_json).dependencies | default({}) }}"
+    homebridge_ranges: "{{ (homebridge_saved.content | b64decode | from_json).dependencies | default({}) }}"
+  ansible.builtin.set_fact:
+    homebridge_wrong: "{{ homebridge_wrong + [item.key ~ '@' ~ item.value] }}"
+  when: item.value != (homebridge_found[item.key] | default({})).version | default('') or item.value != homebridge_ranges[item.key] | default('')
+  loop: "{{ homebridge_plugins | dict2items }}"

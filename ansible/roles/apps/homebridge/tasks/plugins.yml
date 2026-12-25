@@ -1,0 +1,118 @@
+---
+- name: Look for the Homebridge container
+  community.docker.docker_container_info:
+    name: "{{ homebridge_container_name }}"
+  register: homebridge_container
+
+- name: Install and check the pinned plugins
+  when: homebridge_container.exists or not ansible_check_mode
+  block:
+    - name: Wait for a healthy Homebridge
+      community.docker.docker_container_info:
+        name: "{{ homebridge_container_name }}"
+      register: homebridge_health
+      until: homebridge_health.container.State.Health.Status | default('') == 'healthy'
+      retries: 60
+      delay: 10
+
+    - name: Compare the plugins with the pins
+      ansible.builtin.import_tasks: plugin-state.yml
+
+    - name: Show the plugins that differ from the pins
+      ansible.builtin.debug:
+        var: homebridge_wrong
+
+    - name: Look for a pending restart
+      ansible.builtin.stat:
+        path: "{{ homebridge_deploy_dir }}/plugin-restart-pending"
+        get_checksum: false
+        get_mime: false
+      register: homebridge_pending
+
+    - name: Install the plugins and restart Homebridge
+      when:
+        - not ansible_check_mode
+        - homebridge_wrong | length > 0 or homebridge_pending.stat.exists
+      block:
+        - name: Mark the restart as pending
+          ansible.builtin.copy:
+            content: ""
+            dest: "{{ homebridge_deploy_dir }}/plugin-restart-pending"
+            force: false
+            owner: "{{ ansible_user }}"
+            group: "{{ ansible_user }}"
+            mode: "0644"
+
+        - name: Install the pinned plugins
+          when: homebridge_wrong | length > 0
+          vars:
+            homebridge_npm_install:
+              - docker
+              - exec
+              - "{{ homebridge_container_name }}"
+              - npm
+              - install
+              - --prefix
+              - /homebridge
+              - --save-exact
+              - --omit=dev
+          ansible.builtin.command:
+            argv: "{{ homebridge_npm_install + homebridge_wrong }}"
+          changed_when: true
+
+        - name: Restart Homebridge to load the plugins
+          community.docker.docker_compose_v2:
+            project_src: "{{ homebridge_deploy_dir }}"
+            state: restarted
+
+    - name: Verify Homebridge
+      when: not ansible_check_mode
+      block:
+        - name: Wait for Homebridge to be healthy again
+          community.docker.docker_container_info:
+            name: "{{ homebridge_container_name }}"
+          register: homebridge_health
+          until: homebridge_health.container.State.Health.Status | default('') == 'healthy'
+          retries: 60
+          delay: 10
+
+        - name: Compare the plugins with the pins again
+          ansible.builtin.import_tasks: plugin-state.yml
+
+        - name: Require each version and saved range to equal its pin
+          ansible.builtin.assert:
+            that: homebridge_wrong | length == 0
+            fail_msg: "Not at the pin: {{ homebridge_wrong | join(', ') }}"
+            quiet: true
+
+        - name: Read the running Homebridge config
+          ansible.builtin.slurp:
+            src: "{{ homebridge_config_dir }}/config.json"
+          register: homebridge_running
+          no_log: true
+
+        - name: Find the UI and bridge ports
+          vars:
+            homebridge_json: "{{ homebridge_running.content | b64decode | from_json }}"
+            homebridge_entries: "{{ homebridge_json.platforms | default([]) + homebridge_json.accessories | default([]) }}"
+            homebridge_children: "{{ homebridge_entries | selectattr('_bridge', 'defined') | map(attribute='_bridge') | list }}"
+            homebridge_child_ports: "{{ homebridge_children | selectattr('port', 'defined') | map(attribute='port') | list }}"
+            homebridge_main_port: "{{ [homebridge_json.bridge.port] if homebridge_json.bridge.port is defined else [] }}"
+          ansible.builtin.set_fact:
+            homebridge_ports: "{{ ([homebridge_port] + homebridge_main_port + homebridge_child_ports) | map('int') | unique }}"
+          no_log: true
+
+        - name: Wait for the UI and bridge ports
+          ansible.builtin.wait_for:
+            port: "{{ item }}"
+            timeout: 180
+          loop: "{{ homebridge_ports }}"
+
+        - name: Clear the pending restart
+          ansible.builtin.file:
+            path: "{{ homebridge_deploy_dir }}/plugin-restart-pending"
+            state: absent
+
+        - name: Show the plugin versions
+          ansible.builtin.debug:
+            var: homebridge_plugins
