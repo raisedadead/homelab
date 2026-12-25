@@ -52,7 +52,7 @@ Do these steps once in each checkout. A new worktree needs them again, also `dir
 
 | Playbook | Purpose | Tags |
 |---|---|---|
-| `bootstrap.yml` | Set up user, SSH, locale and hostname on a reachable host | `user`, `ssh`, `locale`, `hostname` |
+| `bootstrap.yml` | Set up user, SSH, locale, hostname and daily security updates on a reachable host | `user`, `ssh`, `locale`, `hostname`, `updates` |
 | `services.yml` | Install Docker, Tailscale, the landing page and the Traefik proxy | `docker`, `tailscale`, `landing`, `traefik` |
 | `apps.yml` | Deploy apps selected by `<app>_stack` membership or `deploy_apps` | `apps`, `homeassistant`, `homebridge` |
 | `site.yml` | Import `bootstrap.yml`, `services.yml` and `apps.yml`, in that order | `bootstrap`, `services`, `apps` and role tags |
@@ -61,6 +61,8 @@ Do these steps once in each checkout. A new worktree needs them again, also `dir
 | `maintenance/reboot.yml` | Reboot selected hosts regardless of need; `-e shutdown=true` powers them off | — |
 
 `site.yml` selects apps as `apps.yml` does. App tags do not bypass eligibility.
+
+For the daily security updates and the monthly round, see [Updates](updates.md).
 
 > [!WARNING]
 > `site.yml` and `apps.yml` replace the running Homebridge when its version or Compose file changed in the repository, and start it when it is stopped.

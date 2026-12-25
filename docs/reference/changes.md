@@ -22,6 +22,7 @@ This page gives the one way to change each part, for people and for agents.
 5. Read the dry run. Stop if it shows a change that you did not expect.
 6. Give another person a command only after its dry run passed.
 7. Load the secrets of a folder before you run its commands. A `cd` into an allowed folder loads them at once, so you can paste the `cd` and the command together. After `direnv allow` or `direnv reload`, wait for the next prompt. If direnv says `is blocked`, stop and allow the folder first. Do not go around it.
+8. Give each routine standard tools and a runbook that a person follows. An agent is optional help, never a step.
 
 `scripts/home-snapshot` makes [encrypted snapshots](home-assistant.md#encrypted-snapshots) of Home Assistant and Homebridge data. Do not add tools to `scripts/`.
 

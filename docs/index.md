@@ -6,7 +6,7 @@ This page links to each page of the homelab documentation.
 
 ## Runbooks
 
-- [Bootstrap and rebuild](runbooks/bootstrap.md) · [Ansible playbooks](runbooks/ansible-playbooks.md)
+- [Bootstrap and rebuild](runbooks/bootstrap.md) · [Ansible playbooks](runbooks/ansible-playbooks.md) · [Updates](runbooks/updates.md)
 - [HTTPS names](runbooks/https-names.md) · [Landing page](runbooks/landing-page.md) · [OpenTofu](runbooks/opentofu.md)
 
 ## Reference
