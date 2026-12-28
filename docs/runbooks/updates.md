@@ -40,15 +40,11 @@ In the `ssh` commands, replace `<SSH user>` and `<LAN address>` with the SSH use
 
 1. From the repository root, go to `main`.
 
-   **Not run**
-
    ```bash
    git switch main
    ```
 
 2. Get the merged changes.
-
-   **Not run**
 
    ```bash
    git pull
@@ -79,13 +75,13 @@ Reboot in each round, also when the play says that no reboot is necessary.
 
 1. From `ansible/`, do a dry run of the services, and read each change.
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/services.yml -l home --check --diff
    ```
 
    **You see:** `failed=0`.
+
+   The dry run can show `changed` for the Tailscale key, the landing page and Traefik when nothing is new.
 
 > [!WARNING]
 > If the next command restarts Docker, it restarts Homebridge.
@@ -105,8 +101,6 @@ Reboot in each round, also when the play says that no reboot is necessary.
 Read [Service changes](../sites/arpigesh.md#service-changes) first.
 
 1. From `ansible/`, do a dry run of the apps, and read each change.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/apps.yml -l home --check --diff
@@ -132,8 +126,6 @@ Read [Service changes](../sites/arpigesh.md#service-changes) first.
 1. Read the [system status](ansible-playbooks.md#check).
 2. Do the [HTTPS names check](https-names.md#check).
 3. Read the log of the daily updates.
-
-   **Not run**
 
    ```bash
    ssh -t -S none -o StrictHostKeyChecking=yes "<SSH user>@<LAN address>" \

@@ -100,8 +100,6 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
 
 1. Preview the selection.
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/maintenance/update.yml -l home --list-hosts
    ```
@@ -109,8 +107,6 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
    **You see:** `hosts (1):`, then `home`.
 
 2. To upgrade the packages, first do a dry run.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/maintenance/update.yml -l home --check --diff
@@ -128,15 +124,11 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
 
 4. To reboot, first do a dry run. It reboots nothing.
 
-   **Not run**
-
    ```bash
    ansible-playbook playbooks/maintenance/reboot.yml -l home --check --diff
    ```
 
 5. Run the reboot.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/maintenance/reboot.yml -l home
@@ -145,8 +137,6 @@ For a first boot or rebuild, use the [bootstrap runbook](bootstrap.md), not `boo
 ## Check
 
 1. Read the system status.
-
-   **Not run**
 
    ```bash
    ansible-playbook playbooks/maintenance/check.yml -l home
