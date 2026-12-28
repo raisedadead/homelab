@@ -2,6 +2,8 @@
   "extends": [
     "github>raisedadead/renovate-config"
   ],
+  "prCreation": "immediate",
+  "rebaseWhen": "behind-base-branch",
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": false
@@ -47,6 +49,22 @@
         "caddy"
       ],
       "automerge": false
+    },
+    {
+      "matchPackageNames": [
+        "home-assistant/home-assistant"
+      ],
+      "automerge": false
+    },
+    {
+      "matchPackageNames": [
+        "homebridge/homebridge",
+        "home-assistant/home-assistant"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": false
     }
   ],
   "customManagers": [

@@ -29,12 +29,12 @@ In the `ssh` commands, replace `<SSH user>` and `<LAN address>` with the SSH use
 ### Merge the updates
 
 1. Open the [Dependency Dashboard](https://github.com/raisedadead/homelab/issues/93).
-2. Tick each update that you want, also the major ones under **Pending Approval**, and wait for its pull request.
+2. Under **Pending Approval**, tick each major update that you want, and wait for its pull request.
 
-   From January 2027, a new year is a major update for Homebridge and Home Assistant. Renovate opens no pull request for it until you tick it.
+   The first Homebridge or Home Assistant version of a new year is a major update. Renovate opens its pull request without a tick, and does not merge it.
 
 3. In each pull request, read the release notes.
-4. Merge each pull request that you want.
+4. Merge each pull request that you want, one at a time. After each merge, wait until Renovate updates the next one and its checks pass.
 
 ### Get the code
 
